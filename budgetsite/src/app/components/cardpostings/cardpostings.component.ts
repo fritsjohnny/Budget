@@ -321,14 +321,17 @@ export class CardPostingsComponent implements OnInit {
   // filtros ativos e recalcula totais/agrupamentos relacionados. Usado após
   // inclusões, clonagens e reordenação por data, já que o backend pode ter
   // recalculado a posição de vários registros além do que foi criado/alterado.
-  private reloadCardPostings(silent: boolean = false): void {
+  private reloadCardPostings(
+    silent: boolean = false,
+    finishSilentRefresh: boolean = true
+  ): void {
     const requestId = ++this.cardPostingsReloadRequestId;
 
     if (!(this.cardId! >= 0) || !this.reference) {
       this.cardPostingsReloadInProgress = false;
       this.hideProgress = true;
       this.savingCardPosting = false;
-      if (silent) this.finishSilentRefreshPart();
+      if (silent && finishSilentRefresh) this.finishSilentRefreshPart();
       return;
     }
 
@@ -356,7 +359,7 @@ export class CardPostingsComponent implements OnInit {
         this.cardPostingsReloadInProgress = false;
         this.hideProgress = true;
         this.savingCardPosting = false;
-        if (silent) this.finishSilentRefreshPart();
+        if (silent && finishSilentRefresh) this.finishSilentRefreshPart();
       })
     ).subscribe({
       next: ({ cardpostings, cardpostingspeople, expensesByCategories }) => {
@@ -1246,8 +1249,12 @@ export class CardPostingsComponent implements OnInit {
   // além do que foi criado, então recarregamos os lançamentos ao invés de
   // apenas acrescentar o objeto retornado ao array local.
   onCardPostingCreated(posting: CardsPostings): void {
-    if (!posting?.id || !posting.cardId || !posting.reference) {
-      this.reloadCardPostings();
+    if (!posting?.id || posting.cardId == null || !posting.reference) {
+      // Mesmo sem metadados suficientes para localizar a linha, abra os
+      // lançamentos e atualize a lista após a criação.
+      this.cardPostingsPanelExpanded = true;
+      localStorage.setItem('cardPostingsPanelExpanded', 'true');
+      this.reloadCardPostings(true, false);
       return;
     }
 
@@ -1260,30 +1267,29 @@ export class CardPostingsComponent implements OnInit {
     this.cardPostingsPanelExpanded = true;
     localStorage.setItem('cardPostingsPanelExpanded', 'true');
 
-    const targetCard = this.cardsList?.find(card => card.id === posting.cardId);
+    const targetCard = this.cardsList?.find(card => card.id === posting.cardId) ??
+      posting.card ??
+      (this.cardId === posting.cardId
+        ? this.cardsList?.find(card => card.id === this.cardId)
+        : undefined);
     const contextChanged =
       this.cardId !== posting.cardId ||
       this.reference !== posting.reference;
 
     if (contextChanged) {
-      if (!targetCard) {
-        this.pendingCardPostingFocus = undefined;
-        this.focusedCardPostingId = undefined;
-        this.messenger.errorHandler(
-          'O lançamento foi salvo, mas não foi possível localizar o cartão para exibi-lo.'
-        );
-        this.reloadCardPostings();
-        return;
-      }
-
-      this.notificationContextChange.emit({
-        card: targetCard,
-        reference: posting.reference,
-      });
+      // O contexto do cartão já foi definido ao abrir a compra detectada.
+      // Se ele mudou nesse meio tempo, use o cartão do próprio lançamento sem
+      // disparar uma nova consulta de cartões.
+      const card = targetCard ?? posting.card ?? {
+        id: posting.cardId,
+        name: this.cardsList?.find(item => item.id === this.cardId)?.name ?? 'Cartão',
+      };
+      this.notificationContextChange.emit({ card, reference: posting.reference });
       return;
     }
 
-    this.reloadCardPostings();
+    // Após salvar, somente os lançamentos precisam ser atualizados.
+    this.reloadCardPostings(true, false);
   }
 
   private focusPendingCardPosting(cardId: number, reference: string): void {

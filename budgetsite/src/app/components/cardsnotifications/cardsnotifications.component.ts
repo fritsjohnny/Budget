@@ -634,6 +634,7 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
 
               this.categoriesListChange.emit(this.categoriesList);
               this.peopleListChange.emit(this.peopleList);
+              this.cardPostingSavingChange.emit(false);
               this.cardPostingCreated.emit(cardposting);
             },
             error: () => {

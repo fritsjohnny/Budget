@@ -227,9 +227,19 @@ export class CardComponent implements OnInit, AfterViewInit {
       return;
     }
 
-    this.setCard(context.card);
-    this.setReference(context.reference);
-    this.refresh();
+    // Atualize cartão e referência juntos para evitar que setCard carregue a
+    // referência antiga antes de aplicarmos a referência da compra detectada.
+    this.cardId = context.card.id;
+    this.card = context.card;
+    this.buttonName = context.card.name;
+    this.reference = context.reference;
+    this.referenceHead =
+      context.reference.substr(4, 2) + '/' + context.reference.substr(0, 4);
+    localStorage.setItem('cardId', context.card.id!.toString());
+
+    // A compra já foi salva; atualize os dados em segundo plano sem exibir
+    // loading e deixe o painel de lançamentos manter o foco pendente.
+    this.refresh(false);
   }
 
   getCardsNotDisabled(cards: Cards[]) {

@@ -255,7 +255,8 @@
                     <span>Bruto: {{ consolidatedGross | currency:'BRL' }}</span>
                     <span>IOF: {{ consolidatedIOF | currency:'BRL' }}</span>
                     <span>IR: {{ consolidatedIR | currency:'BRL' }}</span>
-                    <strong>Líquido: {{ consolidatedAmount | currency:'BRL' }}</strong>
+                    <strong class="yield-daily-net">Rendimento líquido do dia: {{ consolidatedAmount | currency:'BRL' }}</strong>
+                    <span class="yield-net-balance">Saldo líquido total: {{ consolidatedNetBalance | currency:'BRL' }}</span>
                 </div>
             </div>
 

@@ -54,6 +54,11 @@
     overflow-wrap: anywhere;
 }
 
+.yield-daily-net,
+.yield-net-balance {
+    grid-column: 1 / -1;
+}
+
 .yield-consolidated-summary strong {
     color: #3658d4;
 }

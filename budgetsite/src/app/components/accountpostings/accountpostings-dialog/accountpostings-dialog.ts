@@ -28,6 +28,10 @@ import {
 import { DatepickerinputComponent } from 'src/app/shared/datepickerinput/datepickerinput.component';
 import { Accounts } from 'src/app/models/accounts.model';
 
+type ApplicationYieldDraft = Omit<AccountsPostingApplicationDetail, 'amount'> & {
+  amount: number | null;
+};
+
 @Component({
   selector: 'accountpostings-dialog',
   templateUrl: 'accountpostings-dialog.html',
@@ -84,7 +88,20 @@ export class AccountPostingsDialog implements OnInit, AfterViewInit, OnDestroy {
 
   iofDaysSub: any;
   accountApplications?: AccountsApplications[];
-  applicationDetails: AccountsPostingApplicationDetail[] = [];
+  applicationDetails: ApplicationYieldDraft[] = [];
+  private manualYieldApplicationIds = new Set<number>();
+
+  get needsManualApplicationYield(): boolean {
+    return this.accountPosting.type === 'Y' && this.manualYieldApplicationIds.size > 0;
+  }
+
+  get hasIncompleteApplicationYield(): boolean {
+    return this.needsManualApplicationYield && this.applicationDetails.some(detail =>
+      this.manualYieldApplicationIds.has(detail.accountApplicationId)
+      && [detail.amount, detail.grossAmount, detail.totalBalance, detail.totalGrossBalance, detail.totalIR, detail.totalIOF]
+        .some(value => value == null || !Number.isFinite(value))
+    );
+  }
 
   get hasMultipleApplications(): boolean {
     return this.applicationDetails.length > 1
@@ -197,7 +214,7 @@ export class AccountPostingsDialog implements OnInit, AfterViewInit, OnDestroy {
   }
 
   private recalculateApplicationDetail(
-    detail: AccountsPostingApplicationDetail,
+    detail: ApplicationYieldDraft,
     changedField: 'grossAmount' | 'amount' | 'totalGrossBalance' | 'totalBalance' | 'totalIOF' | 'totalIR'
   ): void {
     const base = this.applicationBaseValues.get(detail.accountApplicationId);
@@ -253,8 +270,8 @@ export class AccountPostingsDialog implements OnInit, AfterViewInit, OnDestroy {
     this.recalculateApplicationTotals();
   }
 
-  onApplicationGrossAmountChanged(detail: AccountsPostingApplicationDetail): void {
-    if (this.noRecalculate) {
+  onApplicationGrossAmountChanged(detail: ApplicationYieldDraft): void {
+    if (this.noRecalculate || this.manualYieldApplicationIds.has(detail.accountApplicationId)) {
       this.recalculateApplicationTotals();
       return;
     }
@@ -262,8 +279,8 @@ export class AccountPostingsDialog implements OnInit, AfterViewInit, OnDestroy {
     this.recalculateApplicationDetail(detail, 'grossAmount');
   }
 
-  onApplicationAmountChanged(detail: AccountsPostingApplicationDetail): void {
-    if (this.noRecalculate) {
+  onApplicationAmountChanged(detail: ApplicationYieldDraft): void {
+    if (this.noRecalculate || this.manualYieldApplicationIds.has(detail.accountApplicationId)) {
       this.recalculateApplicationTotals();
       return;
     }
@@ -271,8 +288,8 @@ export class AccountPostingsDialog implements OnInit, AfterViewInit, OnDestroy {
     this.recalculateApplicationDetail(detail, 'amount');
   }
 
-  onApplicationTotalGrossBalanceChanged(detail: AccountsPostingApplicationDetail): void {
-    if (this.noRecalculate) {
+  onApplicationTotalGrossBalanceChanged(detail: ApplicationYieldDraft): void {
+    if (this.noRecalculate || this.manualYieldApplicationIds.has(detail.accountApplicationId)) {
       this.recalculateApplicationTotals();
       return;
     }
@@ -280,8 +297,8 @@ export class AccountPostingsDialog implements OnInit, AfterViewInit, OnDestroy {
     this.recalculateApplicationDetail(detail, 'totalGrossBalance');
   }
 
-  onApplicationTotalBalanceChanged(detail: AccountsPostingApplicationDetail): void {
-    if (this.noRecalculate) {
+  onApplicationTotalBalanceChanged(detail: ApplicationYieldDraft): void {
+    if (this.noRecalculate || this.manualYieldApplicationIds.has(detail.accountApplicationId)) {
       this.recalculateApplicationTotals();
       return;
     }
@@ -289,8 +306,8 @@ export class AccountPostingsDialog implements OnInit, AfterViewInit, OnDestroy {
     this.recalculateApplicationDetail(detail, 'totalBalance');
   }
 
-  onApplicationTotalIOFChanged(detail: AccountsPostingApplicationDetail): void {
-    if (this.noRecalculate) {
+  onApplicationTotalIOFChanged(detail: ApplicationYieldDraft): void {
+    if (this.noRecalculate || this.manualYieldApplicationIds.has(detail.accountApplicationId)) {
       this.recalculateApplicationTotals();
       return;
     }
@@ -298,8 +315,8 @@ export class AccountPostingsDialog implements OnInit, AfterViewInit, OnDestroy {
     this.recalculateApplicationDetail(detail, 'totalIOF');
   }
 
-  onApplicationTotalIRChanged(detail: AccountsPostingApplicationDetail): void {
-    if (this.noRecalculate) {
+  onApplicationTotalIRChanged(detail: ApplicationYieldDraft): void {
+    if (this.noRecalculate || this.manualYieldApplicationIds.has(detail.accountApplicationId)) {
       this.recalculateApplicationTotals();
       return;
     }
@@ -307,17 +324,19 @@ export class AccountPostingsDialog implements OnInit, AfterViewInit, OnDestroy {
     this.recalculateApplicationDetail(detail, 'totalIR');
   }
 
-  changeApplicationDays(detail: AccountsPostingApplicationDetail, delta: number): void {
+  changeApplicationDays(detail: ApplicationYieldDraft, delta: number): void {
     this.setApplicationDays(detail, Number(detail.iofElapsedDays ?? 0) + delta);
   }
 
-  onApplicationDaysChanged(detail: AccountsPostingApplicationDetail, value: unknown): void {
+  onApplicationDaysChanged(detail: ApplicationYieldDraft, value: unknown): void {
     this.setApplicationDays(detail, this.toNonNegativeInt(value));
   }
 
-  private setApplicationDays(detail: AccountsPostingApplicationDetail, days: number): void {
+  private setApplicationDays(detail: ApplicationYieldDraft, days: number): void {
     const previousNetBalance = Number(detail.totalBalance ?? 0);
     detail.iofElapsedDays = this.toNonNegativeInt(days);
+
+    if (this.manualYieldApplicationIds.has(detail.accountApplicationId)) return;
 
     const application = this.accountApplications?.find(item => item.id === detail.accountApplicationId);
     if (application) {
@@ -511,7 +530,14 @@ export class AccountPostingsDialog implements OnInit, AfterViewInit, OnDestroy {
     launchDate: Date
   ): Promise<number> {
     const historical = await this.getApplicationHistoricalBalanceBefore(application, launchDate);
+    return this.getApplicationIofDaysFromHistory(application, launchDate, historical);
+  }
 
+  private getApplicationIofDaysFromHistory(
+    application: AccountsApplications,
+    launchDate: Date,
+    historical: AccountHistoricalBalance
+  ): number {
     if (historical.iofElapsedDays === undefined || historical.iofElapsedDays === null) {
       return this.getApplicationIofDays(application, launchDate);
     }
@@ -532,69 +558,70 @@ export class AccountPostingsDialog implements OnInit, AfterViewInit, OnDestroy {
     return previousDays + elapsedDays;
   }
 
-  private async calculateApplicationDetails(
-    account: Accounts,
-    consolidatedGrossBalanceBefore: number,
-    consolidatedNetBalanceBefore: number
-  ): Promise<void> {
+  private async calculateApplicationDetails(account: Accounts): Promise<void> {
     const applications = this.getYieldApplications();
     if (applications.length <= 1 || this.applicationDetailsLoadedFromServer) return;
 
     const launchDate = new Date(this.accountPosting.date);
     launchDate.setHours(0, 0, 0, 0);
+    const excludePostingId = this.accountPosting.editing ? this.accountPosting.id : undefined;
 
-    const applicationInputs = await Promise.all(
-      applications.map(async application => ({
-        application,
-        grossBalanceBefore: await this.getApplicationGrossBalanceBefore(application, launchDate),
-        netBalanceBefore: await this.getApplicationNetBalanceBefore(application, launchDate),
-        iofElapsedDays: await this.getApplicationIofDaysBefore(application, launchDate),
-        referenceDate: launchDate,
-      }))
-    );
-
-    // Mantém os saldos consolidados da conta como base. Os históricos individuais
-    // podem divergir após arredondamentos; reconcilia as diferenças na última
-    // aplicação para que a soma das bases continue igual à posição oficial.
-    const individualGrossBalanceBefore = this.round2(
-      applicationInputs.reduce((sum, item) => sum + item.grossBalanceBefore, 0)
-    );
-    const individualNetBalanceBefore = this.round2(
-      applicationInputs.reduce((sum, item) => sum + item.netBalanceBefore, 0)
-    );
-    const grossBalanceAdjustment = this.round2(
-      consolidatedGrossBalanceBefore - individualGrossBalanceBefore
-    );
-    const netBalanceAdjustment = this.round2(
-      consolidatedNetBalanceBefore - individualNetBalanceBefore
-    );
-    const lastApplicationInput = applicationInputs[applicationInputs.length - 1];
-    if (lastApplicationInput) {
-      if (grossBalanceAdjustment !== 0) {
-        lastApplicationInput.grossBalanceBefore = this.round2(
-          lastApplicationInput.grossBalanceBefore + grossBalanceAdjustment
+    const inputs = await Promise.all(applications.map(async application => {
+      try {
+        const historical = await firstValueFrom(
+          this.accountPostingsService.getHistoricalApplicationBalance(application.id!, launchDate, excludePostingId)
         );
+
+        // Um saldo líquido zerado com saldo bruto positivo não é uma base válida para rendimento.
+        if (!historical
+          || !Number.isFinite(historical.balance) || historical.balance <= 0
+          || !Number.isFinite(historical.grossBalance) || historical.grossBalance <= 0) {
+          return null;
+        }
+
+        return {
+          application,
+          grossBalanceBefore: historical.grossBalance,
+          netBalanceBefore: historical.balance,
+          iofElapsedDays: this.getApplicationIofDaysFromHistory(application, launchDate, historical),
+          referenceDate: launchDate,
+        };
+      } catch {
+        return null;
       }
-      if (netBalanceAdjustment !== 0) {
-        lastApplicationInput.netBalanceBefore = this.round2(
-          lastApplicationInput.netBalanceBefore + netBalanceAdjustment
-        );
-      }
-    }
+    }));
 
-    const calculation = await this.yieldService.suggestYieldMultipleApplications(
-      account,
-      applicationInputs
-    );
+    // Uma base pertence apenas à sua aplicação. O saldo consolidado da conta
+    // pode estar incompleto e não deve ser reconciliado com o histórico dos lotes.
+    const available = inputs.filter((input): input is NonNullable<typeof input> => input !== null);
+    const calculation = available.length
+      ? await this.yieldService.suggestYieldMultipleApplications(account, available)
+      : null;
+    if (calculation) this.captureDiRate(calculation);
 
-    this.captureDiRate(calculation);
+    this.manualYieldApplicationIds.clear();
+    this.applicationDetails = applications.map(application => {
+      const calculated = calculation?.applicationDetails.find(
+        detail => detail.accountApplicationId === application.id
+      );
 
-    this.applicationDetails = calculation.applicationDetails;
+      if (calculated) return calculated;
+
+      this.manualYieldApplicationIds.add(application.id!);
+      return {
+        accountApplicationId: application.id!,
+        amount: null,
+        grossAmount: null,
+        totalGrossBalance: null,
+        totalBalance: null,
+        totalIOF: null,
+        totalIR: null,
+        iofElapsedDays: this.getApplicationIofDays(application, launchDate),
+      };
+    });
     this.recalculateApplicationTotals();
     this.captureApplicationBaseValues();
-
   }
-
 
   algorithmTypes = [
     { value: '1', viewValue: 'Nubank' },
@@ -695,7 +722,7 @@ export class AccountPostingsDialog implements OnInit, AfterViewInit, OnDestroy {
     return Math.max(calculatedDays, storedApplicationDays);
   }
 
-  private persistApplicationIofDays(detail: AccountsPostingApplicationDetail): void {
+  private persistApplicationIofDays(detail: ApplicationYieldDraft): void {
     if (
       this.accountPosting.editing
       || this.isRetroactiveDate()
@@ -955,6 +982,8 @@ export class AccountPostingsDialog implements OnInit, AfterViewInit, OnDestroy {
       await this.pendingIofRecalculation;
     }
 
+    if (this.isCalculating || this.hasIncompleteApplicationYield) return;
+
     if (this.isTransferMode()) {
       if (!this.validateTransferMode(true)) return;
     }
@@ -968,7 +997,7 @@ export class AccountPostingsDialog implements OnInit, AfterViewInit, OnDestroy {
     if (this.hasMultipleApplications) {
       this.recalculateApplicationTotals();
       this.accountPosting.iofElapsedDays = null;
-      this.accountPosting.applicationDetails = this.applicationDetails.map(x => ({ ...x }));
+      this.accountPosting.applicationDetails = this.applicationDetails.map(x => ({ ...x, amount: Number(x.amount ?? 0) }));
     } else {
       const application = this.getYieldApplications()[0];
       const detail = application
@@ -985,7 +1014,7 @@ export class AccountPostingsDialog implements OnInit, AfterViewInit, OnDestroy {
         detail.iofElapsedDays = this.toNonNegativeInt(this.accountPosting.iofElapsedDays);
       }
 
-      this.accountPosting.applicationDetails = this.applicationDetails.map(x => ({ ...x }));
+      this.accountPosting.applicationDetails = this.applicationDetails.map(x => ({ ...x, amount: Number(x.amount ?? 0) }));
       this.accountPosting.totalGrossBalance = this.saldoBruto;
       this.accountPosting.totalBalance = this.saldoLiquido;
     }
@@ -1118,6 +1147,7 @@ export class AccountPostingsDialog implements OnInit, AfterViewInit, OnDestroy {
 
   async onTypeChange(firstLoad: boolean = false) {
     this.noRecalculate = false;
+    this.manualYieldApplicationIds.clear();
     this.isCalculating = true;
 
     if (this.accountPosting.type === 'Y') {
@@ -1173,7 +1203,7 @@ export class AccountPostingsDialog implements OnInit, AfterViewInit, OnDestroy {
 
         // Em inclusão retroativa, usa o saldo histórico anterior à data do lançamento.
         let historicalBalanceForEditing: { balance: number; grossBalance: number } | undefined;
-        if (firstLoad && account?.id && this.isRetroactiveDate()) {
+        if (firstLoad && account?.id && !this.hasMultipleApplications && this.isRetroactiveDate()) {
           historicalBalanceForEditing = await firstValueFrom(
             this.accountPostingsService.getHistoricalBalance(
               account.id,
@@ -1200,7 +1230,7 @@ export class AccountPostingsDialog implements OnInit, AfterViewInit, OnDestroy {
         );
 
         const applicationsForYield = this.getYieldApplications();
-        if (applicationsForYield.length > 0) {
+        if (!this.hasMultipleApplications && applicationsForYield.length > 0) {
           const launchDateForApplications = new Date(this.accountPosting.date);
           launchDateForApplications.setHours(0, 0, 0, 0);
 
@@ -1237,11 +1267,7 @@ export class AccountPostingsDialog implements OnInit, AfterViewInit, OnDestroy {
             this.accountPosting.totalIOF = 0;
             this.accountPosting.totalIR = 0;
 
-            await this.calculateApplicationDetails(
-              account!,
-              currentGrossBalanceForYield,
-              currentBalanceForYield
-            );
+            await this.calculateApplicationDetails(account!);
             this.recalculateApplicationTotals();
           } else {
             let suggestYield: {

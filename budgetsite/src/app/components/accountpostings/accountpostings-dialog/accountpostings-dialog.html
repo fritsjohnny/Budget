@@ -250,7 +250,11 @@
                     </div>
                 </div>
 
-                <div class="yield-consolidated-summary">
+                <p *ngIf="needsManualApplicationYield" role="status">
+                  Não foi possível obter o saldo anterior de uma ou mais aplicações.
+                  Preencha os campos em branco com os valores do banco antes de salvar.
+                </p>
+                <div class="yield-consolidated-summary" *ngIf="!hasIncompleteApplicationYield">
                     <h3>Total consolidado</h3>
                     <span>Bruto: {{ consolidatedGross | currency:'BRL' }}</span>
                     <span>IOF: {{ consolidatedIOF | currency:'BRL' }}</span>
@@ -514,14 +518,13 @@
             <div class="col">
                 <div mat-dialog-actions>
                     <button
-                        [disabled]="!accountPostingFormGroup.valid"
+                        [disabled]="!accountPostingFormGroup.valid || isCalculating || hasIncompleteApplicationYield"
                         class="default-button"
                         mat-mini-fab
                         matTooltip="Salvar"
                         matTooltipPosition="right"
                         class="bg-primary"
                         aria-label="Salvar"
-                        [mat-dialog-close]="accountPosting"
                         (click)="save()"
                     >
                         <mat-icon class="default-icon">save</mat-icon>

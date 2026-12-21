@@ -221,9 +221,9 @@ export class ModernReferencePageShellComponent
       const stored = localStorage.getItem(this.storageKey());
       if (!stored) return;
 
-      const state = JSON.parse(stored) as { backToTop?: boolean; compactRefresh?: boolean };
+      const state = JSON.parse(stored) as { backToTop?: boolean };
       this.isPageScrolled = state.backToTop === true;
-      this.referenceCollapsed = state.compactRefresh === true;
+      this.referenceCollapsed = false;
     } catch {
       this.isPageScrolled = false;
       this.referenceCollapsed = false;
@@ -234,7 +234,6 @@ export class ModernReferencePageShellComponent
     try {
       localStorage.setItem(this.storageKey(), JSON.stringify({
         backToTop: this.isPageScrolled,
-        compactRefresh: this.referenceCollapsed,
       }));
     } catch {
       // O estado continua funcionando em memória caso o armazenamento esteja indisponível.
@@ -506,8 +505,6 @@ export class ModernReferencePageShellComponent
     this.referenceObserver = new IntersectionObserver(
       entries => {
         if (!this.elementRef.nativeElement.isConnected || !target.isConnected) return;
-        if (!this.hasRecentUserScrollIntent()) return;
-
         const entry = entries[0];
 
         if (!entry) return;

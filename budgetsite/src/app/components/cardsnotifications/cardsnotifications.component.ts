@@ -1,4 +1,4 @@
-import { Component, EventEmitter, Input, OnChanges, OnDestroy, OnInit, Output, SimpleChanges } from '@angular/core';
+import { Component, EventEmitter, Input, OnChanges, OnDestroy, OnInit, Optional, Output, SimpleChanges } from '@angular/core';
 import { MatDialog } from '@angular/material/dialog';
 import { CardPostingsDialog } from '../cardpostings/cardpostings-dialog/cardpostings-dialog';
 import { CardPostingsModernDialog } from '../cardpostings/cardpostings-dialog/cardpostings-modern-dialog';
@@ -7,6 +7,8 @@ import { People } from 'src/app/models/people.model';
 import { Categories } from 'src/app/models/categories.model';
 import { Cards } from 'src/app/models/cards.model';
 import { CardsPostings } from 'src/app/models/cardspostings.model';
+import { CardsPhysicalCard } from 'src/app/models/cardsphysicalcard.model';
+import { CardStatementsService } from 'src/app/services/cardstatements/cardstatements.service';
 import {
   NotificationPayload,
   NotificationReader,
@@ -17,6 +19,8 @@ import { Messenger } from 'src/app/common/messenger';
 import { CardsInvoiceClosingService } from 'src/app/services/cardsinvoiceclosing/cardsinvoiceclosing.service';
 import { finalize, map, switchMap } from 'rxjs/operators';
 import { prepareApiDates } from 'src/app/utils/api-date.util';
+import { forkJoin } from 'rxjs';
+import { hasPossibleNotificationPosting, reconcileNotificationPostings, resolveNotificationCard } from './notification-reconciliation';
 
 interface CardNotification extends CardsPostings {
   sourceAppPackageName?: string;
@@ -55,6 +59,12 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
   private readonly STORAGE_KEY = 'persisted_notifications';
   private readonly PROCESSED_STORAGE_KEY = 'processed_notifications';
   private readonly DISMISSED_STORAGE_KEY = 'dismissed_notifications';
+  private readonly RECONCILED_STORAGE_KEY = 'reconciled_notification_postings';
+  private readonly reconciledPostings = new Map<number, CardNotification>();
+  private reconcilingNotifications = false;
+  private reconcileAgain = false;
+  private readonly physicalCardsByCard = new Map<number, CardsPhysicalCard[]>();
+  private physicalCardsRequest?: Promise<void>;
 
   notifications = [] as CardNotification[];
 
@@ -91,7 +101,8 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
     private dialog: MatDialog,
     private cardPostingsService: CardPostingsService,
     private messenger: Messenger,
-    private invoiceClosingService: CardsInvoiceClosingService
+    private invoiceClosingService: CardsInvoiceClosingService,
+    @Optional() private cardStatementsService?: CardStatementsService
   ) { }
 
   async ngOnInit(): Promise<void> {
@@ -100,7 +111,9 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
 
     await this.loadProcessedNotifications();
     await this.loadDismissedNotifications();
+    await this.loadReconciledPostings();
     await this.restoreNotificationsFromStorage();
+    await this.loadNotificationPhysicalCards(this.notifications).catch(() => {});
     await this.loadExistingCardPostings(this.notifications);
     await this.reconcileNotificationsWithCardPostings();
 
@@ -180,8 +193,7 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
           !!notification &&
           typeof notification === 'object' &&
           !this.isProcessedNotification(notification as CardNotification) &&
-          !this.isDismissedNotification(notification as CardNotification) &&
-          !this.isCardPostingDuplicate(notification as CardNotification)
+          !this.isDismissedNotification(notification as CardNotification)
         );
         this.sortNotificationsByDate();
       }
@@ -189,8 +201,29 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
       console.error('[DEBUG] Não foi possível restaurar notificações persistidas:', error);
     }
 
-    await this.saveNotificationsToStorage();
     this.emitNotificationsCount();
+  }
+
+  private async loadReconciledPostings(): Promise<void> {
+    const stored = await Preferences.get({ key: this.RECONCILED_STORAGE_KEY });
+    if (!stored.value) return;
+    try {
+      const entries: Array<[number, CardNotification]> = JSON.parse(stored.value);
+      if (Array.isArray(entries)) {
+        entries.forEach(([id, notification]) => {
+          if (Number.isInteger(id) && notification) this.reconciledPostings.set(id, notification);
+        });
+      }
+    } catch {
+      console.warn('[Notificações] Não foi possível restaurar os vínculos de conciliação.');
+    }
+  }
+
+  private async saveReconciledPostings(): Promise<void> {
+    await Preferences.set({
+      key: this.RECONCILED_STORAGE_KEY,
+      value: JSON.stringify([...this.reconciledPostings.entries()])
+    });
   }
 
   private async loadNotifications(): Promise<void> {
@@ -240,6 +273,7 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
       this.sortNotificationsByDate();
       await this.saveNotificationsToStorage();
       this.emitNotificationsCount();
+      if (this.initialized) void this.reconcileNotificationsWithCardPostings();
     } finally {
       this.pendingNotificationKeys.delete(notificationKey);
     }
@@ -494,35 +528,44 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
     return Number.isNaN(receivedDate.getTime()) || receivedDate.getTime() <= 0 ? null : receivedDate;
   }
 
-  private findCardByNotificationText(notification: CardNotification): Cards | undefined {
-    const normalizedNote = this.normalizeCardText(notification.note);
-
-    if (!normalizedNote) return undefined;
-
-    const noteWithBoundaries = ' ' + normalizedNote + ' ';
-    const matchingCards = this.cardsList
-      ?.map(card => ({
-        card,
-        normalizedName: this.normalizeCardText(card.name),
-      }))
-      .filter(item =>
-        item.normalizedName.length >= 3 &&
-        !['cartao', 'card', 'credito', 'credit', 'visa', 'mastercard'].includes(item.normalizedName) &&
-        noteWithBoundaries.includes(' ' + item.normalizedName + ' ')
-      )
-      .sort((first, second) => second.normalizedName.length - first.normalizedName.length);
-
-    return matchingCards?.[0]?.card;
+  private get physicalCards(): CardsPhysicalCard[] {
+    return [...this.physicalCardsByCard.values()].reduce((all, cards) => all.concat(cards), []);
   }
 
-  private normalizeCardText(value?: string): string {
-    return (value ?? '')
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, ' ')
-      .trim()
-      .replace(/\s+/g, ' ');
+  private async loadNotificationPhysicalCards(notifications: CardNotification[]): Promise<void> {
+    if (!notifications.some(item => item.detectedPhysicalCardLastFourDigits ||
+        this.extractPhysicalCardLastFourDigits(item.note ?? '')) || !this.cardsList?.length) return;
+    if (this.physicalCardsRequest) return this.physicalCardsRequest;
+    const withFinal = notifications.filter(item => item.detectedPhysicalCardLastFourDigits ||
+      this.extractPhysicalCardLastFourDigits(item.note ?? ''));
+    const missing = this.cardsList.filter(card => card.id && !this.physicalCardsByCard.has(card.id) &&
+      withFinal.some(item => {
+        const source = item.sourceAppPackageName?.trim().toLowerCase();
+        const mapped = this.cardsList!.some(candidate => candidate.appPackageName?.trim().toLowerCase() === source);
+        return mapped ? card.appPackageName?.trim().toLowerCase() === source : !card.appPackageName;
+      }));
+    if (!missing.length || !this.cardStatementsService) return;
+    this.physicalCardsRequest = Promise.all(missing.map(async card => {
+      const physical = await this.cardStatementsService!.readPhysicalCards(card.id!).toPromise();
+      return { id: card.id!, physical: physical ?? [] };
+    })).then(results => {
+      results.forEach(item => this.physicalCardsByCard.set(item.id, item.physical));
+      this.emitNotificationsCount();
+    });
+    try {
+      await this.physicalCardsRequest;
+    } finally {
+      this.physicalCardsRequest = undefined;
+    }
+  }
+
+  notificationCard(notification: CardNotification): Cards | undefined {
+    return resolveNotificationCard(notification, this.cardsList ?? [], this.physicalCards);
+  }
+
+  get visibleNotifications(): CardNotification[] {
+    if (!this.cardId || this.cardId <= 0) return this.notifications;
+    return this.notifications.filter(item => this.notificationCard(item)?.id === this.cardId);
   }
 
   convertToCardPosting(notification: CardNotification, fromPendingNotification = false): boolean {
@@ -534,23 +577,11 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
     }
 
     const initialReference = this.getNotificationReference(notificationDate);
-    const sourceAppPackageName = notification.sourceAppPackageName?.trim().toLowerCase();
-    const selectedCard = this.cardId && this.cardId > 0
-      ? this.cardsList?.find(card => card.id === this.cardId)
-      : undefined;
-    const textCard = this.findCardByNotificationText(notification);
-    const appCard = sourceAppPackageName
-      ? this.cardsList?.find(card => card.appPackageName?.trim().toLowerCase() === sourceAppPackageName)
-      : undefined;
-    const targetCard = textCard ?? appCard ?? selectedCard;
+    const targetCard = this.notificationCard(notification);
 
     if (!targetCard?.id || targetCard.id <= 0) {
       this.messenger.errorHandler(
-        selectedCard
-          ? 'O cartão selecionado não está disponível para transformar esta notificação em lançamento.'
-          : sourceAppPackageName
-            ? 'Nenhum cartão está configurado para o aplicativo que gerou esta notificação.'
-            : 'Selecione um cartão específico para transformar esta notificação em lançamento.'
+        'Não foi possível identificar um único cartão para esta compra. Confira a configuração do aplicativo e do cartão físico.'
       );
       return false;
     }
@@ -631,6 +662,10 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
             next: async (cardposting) => {
               if (cardposting) {
                 this.addKnownCardPosting(cardposting);
+                if (cardposting.id) {
+                  this.reconciledPostings.set(cardposting.id, notification);
+                  await this.saveReconciledPostings();
+                }
               }
               await this.removeNotification(notification);
 
@@ -730,7 +765,7 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
   }
 
   private emitNotificationsCount(): void {
-    this.notificationsCountChange.emit(this.notifications.length);
+    this.notificationsCountChange.emit(this.visibleNotifications.length);
   }
 
   private async saveNotificationsToStorage(): Promise<void> {
@@ -848,19 +883,73 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
   }
 
   private async reconcileNotificationsWithCardPostings(): Promise<void> {
-    this.cardsPostings?.forEach(posting => this.addKnownCardPosting(posting));
-    this.deduplicateNotifications();
-    const originalLength = this.notifications.length;
-
-    this.notifications = this.notifications.filter((notification) =>
-      !this.isProcessedNotification(notification) &&
-      !this.isCardPostingDuplicate(notification)
-    );
-
-    if (this.notifications.length !== originalLength) {
-      await this.saveNotificationsToStorage();
-      this.emitNotificationsCount();
+    if (!this.notifications.length || !this.cardsList?.length) return;
+    if (this.reconcilingNotifications) {
+      this.reconcileAgain = true;
+      return;
     }
+    this.reconcilingNotifications = true;
+    try {
+      await this.loadNotificationPhysicalCards(this.notifications);
+      const postings = await this.readReconciliationPostings(this.notifications);
+      const snapshot = [...this.notifications];
+      const matches = reconcileNotificationPostings(
+        snapshot, postings, this.cardsList, new Set(this.reconciledPostings.keys()), this.physicalCards
+      );
+      const existingIds = new Set(postings.map(item => item.id));
+      const previouslyLinkedKeys = new Set([...this.reconciledPostings.entries()]
+        .filter(([id]) => existingIds.has(id))
+        .map(([, item]) => this.getNotificationKey(item)));
+      if (!matches.size && !previouslyLinkedKeys.size) return;
+
+      for (const [index, postingId] of matches) {
+        const notification = snapshot[index];
+        const key = this.getNotificationKey(notification);
+        if (!key || this.isDismissedNotification(notification) || !this.notifications.includes(notification)) continue;
+        this.reconciledPostings.set(postingId, notification);
+      }
+      // Guarde o original e o ID antes de retirar a pendência da tela.
+      await this.saveReconciledPostings();
+      const linked = new Set([...this.reconciledPostings.values()].map(item => this.getNotificationKey(item)));
+      const remaining = this.notifications.filter(item => {
+        const key = this.getNotificationKey(item);
+        if (!key || !linked.has(key) || (!previouslyLinkedKeys.has(key) &&
+            ![...matches.keys()].some(index => snapshot[index] === item))) return true;
+        if (key) this.processedNotificationKeys.add(key);
+        return false;
+      });
+      if (remaining.length !== this.notifications.length) {
+        this.notifications = remaining;
+        await this.saveNotificationsToStorage();
+        this.emitNotificationsCount();
+      }
+    } catch {
+      console.warn('[Notificações] Conciliação indisponível. Pendências preservadas.');
+    } finally {
+      this.reconcilingNotifications = false;
+      if (this.reconcileAgain) {
+        this.reconcileAgain = false;
+        void this.reconcileNotificationsWithCardPostings();
+      }
+    }
+  }
+
+  private async readReconciliationPostings(notifications: CardNotification[]): Promise<CardsPostings[]> {
+    const references = notifications
+      .map(item => this.getNotificationDate(item.date))
+      .filter((date): date is Date => !!date)
+      .map(date => this.getNotificationReference(date))
+      .sort();
+    if (!references.length) return [];
+    // A referência da fatura pode ser posterior ao dia da compra.
+    const initial = this.shiftReference(references[0], -1);
+    const final = this.shiftReference(references[references.length - 1], 1);
+    const results = await forkJoin([
+      this.cardPostingsService.readByReferences(initial, final, 0, false),
+      this.cardPostingsService.readByReferences(initial, final, 0, true)
+    ]).toPromise();
+    if (!results) throw new Error('Consulta de lançamentos indisponível.');
+    return [...new Map(results.flat().filter(item => !!item.id).map(item => [item.id!, item])).values()];
   }
 
   private getNotificationReceivedTimestamp(
@@ -958,6 +1047,20 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
   }
 
   async restoreNotificationForDeletedCardPosting(posting: CardsPostings): Promise<void> {
+    const linkedNotification = posting?.id ? this.reconciledPostings.get(posting.id) : undefined;
+    if (posting?.id && linkedNotification) {
+      this.reconciledPostings.delete(posting.id);
+      const key = this.getNotificationKey(linkedNotification);
+      if (key && !this.dismissedNotificationKeys.has(key)) this.processedNotificationKeys.delete(key);
+      if (!this.isDuplicate(linkedNotification) && !this.isDismissedNotification(linkedNotification)) {
+        this.notifications.unshift(linkedNotification);
+        this.sortNotificationsByDate();
+      }
+      await this.saveReconciledPostings();
+      await this.saveNotificationsToStorage();
+      this.emitNotificationsCount();
+      return;
+    }
     if (!posting?.note) return;
 
     const suffix = this.getNotificationIdentitySuffix(posting);
@@ -997,55 +1100,50 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
     if (this.reloadingNotifications) return;
     this.reloadingNotifications = true;
     try {
+      const selectedCardId = this.cardId;
       const active = await this.readActiveNotifications();
       // A fila persistida serve à tela. Somente o Android fornece os originais ativos.
       const candidates = active.notifications
-      .filter(payload => !!payload.package && payload.package.toLowerCase() !== 'com.budget.app' && !!this.getPayloadReceivedDate(payload))
+        .filter(payload => !!payload.package && payload.package.toLowerCase() !== 'com.budget.app' && !!this.getPayloadReceivedDate(payload))
         .map(payload => ({ payload, notification: this.parseNotification(payload) }))
         .filter((item): item is { payload: NotificationPayload; notification: CardNotification } =>
           !!item.notification && !!this.getNotificationKey(item.notification));
 
-      this.loadedCardPostingRanges.clear();
-      this.knownCardPostings.length = 0;
-      if (candidates.length && !await this.loadExistingCardPostings(candidates.map(item => item.notification))) {
-        throw new Error('Falha na consulta de lançamentos.');
-      }
+      await this.loadNotificationPhysicalCards(candidates.map(item => item.notification));
+      const scoped = candidates.filter(({ notification }) => {
+        const card = this.notificationCard(notification);
+        return !!card?.id && (!selectedCardId || selectedCardId <= 0 || card.id === selectedCardId);
+      });
+      const postings = scoped.length
+        ? await this.readReconciliationPostings(scoped.map(item => item.notification))
+        : [];
+      if (selectedCardId !== this.cardId) throw new Error('A seleção do cartão mudou.');
+      const linkedKeys = new Set([...this.reconciledPostings.values()].map(item => this.getNotificationKey(item)));
 
       const pending = new Map<string, { payload: NotificationPayload; notification: CardNotification }>();
-      for (const item of candidates) {
+      for (const item of scoped) {
         const notification = item.notification;
         const key = this.getNotificationKey(notification);
-        if (this.isProcessedNotification(notification) || this.isDismissedNotification(notification) ||
-            this.isCardPostingDuplicate(notification) || this.pendingNotificationKeys.has(key)) continue;
+        const dismissed = this.isDismissedNotification(notification);
+        if ((this.isProcessedNotification(notification) && !dismissed) || linkedKeys.has(key) ||
+            hasPossibleNotificationPosting(notification, postings, this.cardsList ?? [], this.physicalCards) ||
+            this.pendingNotificationKeys.has(key)) continue;
         if ([...pending.values()].some(existing => this.isSameNotificationPosting(existing.notification, notification))) continue;
         pending.set(key, item);
       }
 
       const validated = [...pending.values()];
-      const identifiedCards = validated.filter(({ notification }) => {
-        const source = notification.sourceAppPackageName?.trim().toLowerCase();
-        return !!(this.findCardByNotificationText(notification)?.id ||
-          (source && this.cardsList?.some(card => card.id && card.appPackageName?.trim().toLowerCase() === source)));
-      }).length;
-      const sameDayCandidates = validated.filter(({ notification }) => {
-        const source = notification.sourceAppPackageName?.trim().toLowerCase();
-        const card = this.findCardByNotificationText(notification) ??
-          (source ? this.cardsList?.find(item => item.appPackageName?.trim().toLowerCase() === source) : undefined);
-        const date = this.getNotificationDate(notification.date);
-        if (!card?.id || !date) return false;
-        return this.knownCardPostings.some(posting => {
-          const postingDate = this.getNotificationDate(posting.date);
-          return posting.cardId === card.id && this.isSameCardForNotification(posting, notification) &&
-            !!postingDate && postingDate.toDateString() === date.toDateString() &&
-            Math.abs((posting.totalAmount ?? posting.amount) - (notification.totalAmount ?? notification.amount)) < 0.01;
-        });
-      }).length;
       await this.repostValidatedNotifications(validated.map(item => ({
         ...item.payload,
         receivedAt: this.getPayloadReceivedDate(item.payload)!.getTime()
-      })));
+      })), !!selectedCardId && selectedCardId > 0);
       // Preserve pendências armazenadas mesmo quando o alerta original já saiu da bandeja.
       for (const item of validated) {
+        const key = this.getNotificationKey(item.notification);
+        if (this.dismissedNotificationKeys.has(key)) {
+          this.dismissedNotificationKeys.delete(key);
+          this.processedNotificationKeys.delete(key);
+        }
         if (!this.isDuplicate(item.notification)) {
           this.notifications.push(item.notification);
         }
@@ -1056,12 +1154,13 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
       console.info('[Notificações] Recarga concluída', {
         originais: active.notifications.length,
         pendentesValidadas: validated.length,
-        armazenadas: this.notifications.length,
-        possiveisMesmoDia: sameDayCandidates,
-        cartoesIdentificados: identifiedCards,
-        lancamentosComNota: this.knownCardPostings.length
+        armazenadas: this.notifications.length
       });
-      this.messenger.message(validated.length ? 'Notificações pendentes recarregadas.' : 'Nenhuma compra pendente para republicar.');
+      const unidentified = candidates.some(item => !this.notificationCard(item.notification));
+      this.messenger.message(validated.length ? 'Notificações pendentes recarregadas.' :
+        unidentified && (!selectedCardId || selectedCardId <= 0)
+          ? 'Há compras sem cartão identificado. Confira a configuração do aplicativo e do cartão físico.'
+          : 'Nenhuma compra pendente para republicar.');
     } catch {
       console.warn('[Notificações] Recarga não concluída.');
       this.messenger.errorHandler('Não foi possível validar e recarregar as notificações. Tente novamente.');
@@ -1070,8 +1169,10 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
     }
   }
 
-  private repostValidatedNotifications(notifications: NotificationPayload[]): Promise<void> {
-    return this.notificationReader.repostNotifications({ notifications });
+  private repostValidatedNotifications(notifications: NotificationPayload[], preserveExisting = false): Promise<void> {
+    return this.notificationReader.repostNotifications(
+      preserveExisting ? { notifications, preserveExisting: true } : { notifications }
+    );
   }
 
 private isDuplicate(notification: CardNotification): boolean {
@@ -1089,9 +1190,7 @@ private isDuplicate(notification: CardNotification): boolean {
   }
 
   private isSameCardForNotification(posting: CardsPostings, notification: CardNotification): boolean {
-    const source = notification.sourceAppPackageName?.trim().toLowerCase();
-    const card = this.findCardByNotificationText(notification) ??
-      (source ? this.cardsList?.find(item => item.appPackageName?.trim().toLowerCase() === source) : undefined);
+    const card = this.notificationCard(notification);
     const lastFour = notification.detectedPhysicalCardLastFourDigits;
     if (card?.id && posting.cardId && card.id !== posting.cardId) return false;
     const postingLastFour = posting.physicalCard?.lastFourDigits ??
@@ -1134,7 +1233,8 @@ private isDuplicate(notification: CardNotification): boolean {
   }
 
   ngOnChanges(changes: SimpleChanges): void {
-    if (this.initialized && changes['cardsPostings']) {
+    if (changes['cardId'] || changes['cardsList']) this.emitNotificationsCount();
+    if (this.initialized && (changes['cardsPostings'] || changes['cardsList'])) {
       void this.reconcileNotificationsWithCardPostings();
     }
 

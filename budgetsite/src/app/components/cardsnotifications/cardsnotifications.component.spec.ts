@@ -38,6 +38,7 @@ describe('C6 notification parsing', () => {
 });
 
 describe('Recarga de notificações', () => {
+  const cards = [{ id: 1, name: 'C6', appPackageName: 'com.example.c6' }];
   it('republica só originais ativos e preserva as 14 pendências armazenadas', async () => {
     const time = new Date(2026, 11, 24, 10, 54).getTime();
     const payload = (index: number) => ({
@@ -48,6 +49,7 @@ describe('Recarga de notificações', () => {
     const component = new CardsNotificationsComponent(
       {} as any, { readByReferences: () => of([]) } as any, { message: () => {}, errorHandler: () => {} } as any, {} as any
     ) as any;
+    component.cardsList = cards;
     spyOn(component, 'saveNotificationsToStorage').and.resolveTo();
     const repost = jasmine.createSpy('repostNotifications').and.resolveTo();
     component.notificationReader = { repostNotifications: repost };
@@ -60,8 +62,8 @@ describe('Recarga de notificações', () => {
     expect(component.notifications.length).toBe(14);
     expect(repost).toHaveBeenCalledTimes(2);
     expect(repost.calls.allArgs()).toEqual([
-      [{ notifications: [payload(2)] }],
-      [{ notifications: [payload(2)] }]
+      [{ notifications: [payload(1), payload(2)] }],
+      [{ notifications: [payload(1), payload(2)] }]
     ]);
   });
 
@@ -93,23 +95,23 @@ describe('Recarga de notificações', () => {
     const component = new CardsNotificationsComponent(
       {} as any, { readByReferences: () => of([]) } as any, { message: () => {}, errorHandler: () => {} } as any, {} as any
     ) as any;
+    component.cardsList = cards;
     spyOn(component, 'saveNotificationsToStorage').and.resolveTo();
     const repost = jasmine.createSpy('repostNotifications').and.resolveTo();
     component.notificationReader = { repostNotifications: repost };
     const parsed = component.parseNotification(payload);
     const key = component.getNotificationKey(parsed);
-    component.processedNotificationKeys.add(key);
     component.dismissedNotificationKeys.add(key);
+    component.processedNotificationKeys.add(key);
     const distinct = { ...payload, receivedAt: time + 120000 };
     spyOn(component, 'readActiveNotifications').and.resolveTo({ notifications: [payload, distinct, distinct] });
     await component.reloadNotifications();
     await component.reloadNotifications();
-    expect(component.processedNotificationKeys.has(key)).toBeTrue();
-    expect(component.dismissedNotificationKeys.has(key)).toBeTrue();
-    expect(component.notifications.length).toBe(1);
-    expect(component.notifications[0].notificationReceivedAt).toBe(new Date(time + 120000).toISOString());
+    expect(component.processedNotificationKeys.has(key)).toBeFalse();
+    expect(component.dismissedNotificationKeys.has(key)).toBeFalse();
+    expect(component.notifications.length).toBe(2);
     expect(repost).toHaveBeenCalledTimes(2);
-    expect(repost.calls.mostRecent().args[0]).toEqual({ notifications: [distinct] });
+    expect(repost.calls.mostRecent().args[0]).toEqual({ notifications: [payload, distinct] });
   });
 
   it('não recupera lançamento existente nem aceita consulta com erro', async () => {
@@ -119,12 +121,13 @@ describe('Recarga de notificações', () => {
     };
     const service: any = { readByReferences: () => of([]) };
     const component = new CardsNotificationsComponent({} as any, service as any, { message: () => {}, errorHandler: () => {} } as any, {} as any) as any;
+    component.cardsList = cards;
     spyOn(component, 'saveNotificationsToStorage').and.resolveTo();
     const repost = jasmine.createSpy('repostNotifications').and.resolveTo();
     component.notificationReader = { repostNotifications: repost };
     const parsed = component.parseNotification(payload);
     spyOn(component, 'readActiveNotifications').and.resolveTo({ notifications: [payload] });
-    spyOn(service, 'readByReferences').and.returnValue(of([{ ...parsed, id: 1 }]));
+    spyOn(service, 'readByReferences').and.returnValue(of([{ ...parsed, id: 1, cardId: 1 }]));
     await component.reloadNotifications();
     expect(component.notifications.length).toBe(0);
     expect(repost).toHaveBeenCalledOnceWith({ notifications: [] });
@@ -138,6 +141,7 @@ describe('Recarga de notificações', () => {
     const service: any = { readByReferences: () => throwError(() => new Error('offline')) };
     const messenger = { message: jasmine.createSpy(), errorHandler: jasmine.createSpy() };
     const component = new CardsNotificationsComponent({} as any, service, messenger as any, {} as any) as any;
+    component.cardsList = cards;
     spyOn(component, 'readActiveNotifications').and.resolveTo({ notifications: [payload] });
     const repost = jasmine.createSpy('repostNotifications').and.resolveTo();
     component.notificationReader = { repostNotifications: repost };

@@ -1,7 +1,10 @@
 <div class="notifications-grid" [class.modern-notifications]="modernLayout">
-<mat-card *ngFor="let notification of notifications" class="notification-card">
+<mat-card *ngFor="let notification of visibleNotifications" class="notification-card">
   <mat-card-title>{{ notification.description }}</mat-card-title>
   <mat-card-content>{{ notification.note }}</mat-card-content>
+  <mat-card-content *ngIf="!notificationCard(notification)">
+    Cartão não identificado. Confira a configuração do aplicativo e do cartão físico.
+  </mat-card-content>
   <mat-card-actions>
     <button
       mat-flat-button

@@ -15,7 +15,7 @@ export interface NotificationReaderPlugin {
 
   clearPendingNotification(): Promise<void>;
 
-  repostNotifications(options: { notifications: NotificationPayload[] }): Promise<void>;
+  repostNotifications(options: { notifications: NotificationPayload[]; preserveExisting?: boolean }): Promise<void>;
 
   addListener(
     eventName: 'notificationReceived' | 'cardNotificationOpened',

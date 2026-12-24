@@ -119,7 +119,9 @@ public class NotificationReaderPlugin extends Plugin {
           verified.put(source.optString("notificationKey"), original);
         }
       }
-      NotificationReaderService.clearCardNotifications(context);
+      if (!call.getBoolean("preserveExisting", false)) {
+        NotificationReaderService.clearCardNotifications(context);
+      }
       for (JSObject payload : verified.values()) {
         if (!NotificationReaderService.repostCardNotification(context, payload)) {
           call.reject("Não foi possível exibir a notificação. Confira a permissão de notificações.");

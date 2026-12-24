@@ -1,4 +1,5 @@
 import { CardsNotificationsComponent } from './cardsnotifications.component';
+import { of } from 'rxjs';
 
 describe('C6 notification parsing', () => {
   const parse = (payload: any) => (CardsNotificationsComponent.prototype as any).parseNotification(payload);
@@ -33,5 +34,62 @@ describe('C6 notification parsing', () => {
     const first = parse({ ...base, text: 'Compra aprovada no cartão final 1234, de R$ 34,97, em Loja Exemplo' });
     const second = parse({ ...base, text: 'Compra  aprovada no cartão final 1234, de R$ 34,97, em Loja Exemplo' });
     expect(component.getNotificationKey(first)).toBe(component.getNotificationKey(second));
+  });
+});
+
+describe('Recarga de notificações', () => {
+  it('preserva históricos e aceita somente compras ainda não lançadas', async () => {
+    const time = new Date(2026, 11, 24, 10, 54).getTime();
+    const payload = {
+      package: 'com.example.c6', title: 'Compra no crédito aprovada', receivedAt: time,
+      text: 'Compra aprovada no cartão final 1234, de R$ 34,97, em Loja Exemplo'
+    };
+    const component = new CardsNotificationsComponent(
+      {} as any, { readByReferences: () => of([]) } as any, {} as any, {} as any
+    ) as any;
+    spyOn(component, 'saveNotificationsToStorage').and.resolveTo();
+    const parsed = component.parseNotification(payload);
+    const key = component.getNotificationKey(parsed);
+    component.processedNotificationKeys.add(key);
+    component.dismissedNotificationKeys.add(key);
+    const distinct = { ...payload, receivedAt: time + 120000 };
+    spyOn(component, 'readActiveNotifications').and.resolveTo({ notifications: [payload, distinct, distinct] });
+    await component.reloadNotifications();
+    expect(component.processedNotificationKeys.has(key)).toBeTrue();
+    expect(component.dismissedNotificationKeys.has(key)).toBeTrue();
+    expect(component.notifications.length).toBe(1);
+    expect(component.notifications[0].notificationReceivedAt).toBe(new Date(time + 120000).toISOString());
+  });
+
+  it('não recupera lançamento existente nem aceita consulta com erro', async () => {
+    const payload = {
+      package: 'com.example.c6', title: 'Compra no crédito aprovada', receivedAt: 1798113240000,
+      text: 'Compra aprovada no cartão final 1234, de R$ 34,97, em Loja Exemplo'
+    };
+    const service: any = { readByReferences: () => of([]) };
+    const component = new CardsNotificationsComponent({} as any, service as any, {} as any, {} as any) as any;
+    spyOn(component, 'saveNotificationsToStorage').and.resolveTo();
+    const parsed = component.parseNotification(payload);
+    spyOn(component, 'readActiveNotifications').and.resolveTo({ notifications: [payload] });
+    spyOn(service, 'readByReferences').and.returnValue(of([{ ...parsed, id: 1 }]));
+    await component.reloadNotifications();
+    expect(component.notifications.length).toBe(0);
+  });
+
+  it('compara formatos C6 pelo cartão, loja, valor e minuto', () => {
+    const component = CardsNotificationsComponent.prototype as any;
+    const date = new Date(2026, 11, 24, 10, 54);
+    const old = {
+      note: 'Compra no cartão final 1234 no valor de R$ 34,97 em Loja Exemplo foi aprovada dia 24/12/2026 às 10:54',
+      date, amount: 34.97
+    };
+    const current = {
+      note: 'Compra aprovada no cartão final 1234, de R$ 34,97, em Loja Exemplo',
+      date, amount: 34.97, notificationReceivedAt: date.toISOString()
+    };
+    expect(component.isSameNotificationPosting(old, current)).toBeTrue();
+    expect(component.isSameNotificationPosting(old, {
+      ...current, notificationReceivedAt: new Date(date.getTime() + 120000).toISOString()
+    })).toBeFalse();
   });
 });

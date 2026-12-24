@@ -7,6 +7,31 @@
 
 ---
 
+## Versão do BudgetApp
+
+`budgetsite/src/assets/app-version.json` é a fonte da versão exibida no menu e dos valores
+`versionName` e `versionCode` do Android. O código Android deve sempre aumentar.
+
+Antes de cada nova publicação em `main`, execute em `budgetsite` uma vez:
+
+```powershell
+npm run version:bump
+npm run version:check
+```
+
+Inclua o JSON no commit da entrega. O comando incrementa o patch e o código
+Android. Para conferir contra a versão remota antes do push, execute na raiz:
+
+```powershell
+$base = git rev-parse origin/main
+node budgetsite/scripts/app-version.js check --base $base
+```
+
+O fluxo de publicação valida o incremento em relação ao push anterior. Builds
+e reinstalações do mesmo commit mantêm a versão. Para gerar o APK, faça o build
+Angular de produção, execute `npx cap sync android` e compile com Gradle.
+O Android verifica se os arquivos web sincronizados correspondem à versão atual.
+
 ## 🚀 O que é este projeto
 
 O **Budget Frontend** é a interface de um sistema pessoal de controle financeiro, responsável por:

@@ -14,6 +14,7 @@ import { UserService } from 'src/app/services/user/user.service';
 import { Users } from 'src/app/models/users';
 import { NavigationEnd, NavigationStart, Router } from '@angular/router';
 import { ThemeService } from 'src/app/services/theme/theme.service';
+import appVersion from 'src/assets/app-version.json';
 
 interface ScrollPosition {
   top: number;
@@ -26,6 +27,8 @@ interface ScrollPosition {
   styleUrls: ['./nav.component.scss']
 })
 export class NavComponent implements OnInit, AfterViewInit, OnDestroy {
+
+  readonly appVersionLabel = `v${appVersion.versionName}`;
 
   theme = localStorage.getItem('theme') ?? 'light-theme';
   mobile: boolean = false;

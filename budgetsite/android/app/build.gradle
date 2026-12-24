@@ -1,5 +1,10 @@
 apply plugin: 'com.android.application'
 
+def appVersion = new groovy.json.JsonSlurper().parse(file('../../src/assets/app-version.json'))
+if (!(appVersion.versionName ==~ /\d+\.\d+\.\d+/) || !(appVersion.versionCode instanceof Integer) || appVersion.versionCode < 1 || appVersion.versionCode > 2100000000) {
+    throw new GradleException('Versão inválida em app-version.json')
+}
+
 android {
     namespace "com.budget.app"
     compileSdk rootProject.ext.compileSdkVersion
@@ -7,8 +12,8 @@ android {
         applicationId "com.budget.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode appVersion.versionCode
+        versionName appVersion.versionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -23,6 +28,16 @@ android {
         }
     }
 }
+
+tasks.register('validateWebAppVersion') {
+    doLast {
+        def webVersionFile = file('src/main/assets/public/assets/app-version.json')
+        if (!webVersionFile.exists() || new groovy.json.JsonSlurper().parse(webVersionFile) != appVersion) {
+            throw new GradleException('Versão web desatualizada. Gere o build Angular e execute cap sync android.')
+        }
+    }
+}
+tasks.named('preBuild').configure { dependsOn('validateWebAppVersion') }
 
 repositories {
     flatDir{

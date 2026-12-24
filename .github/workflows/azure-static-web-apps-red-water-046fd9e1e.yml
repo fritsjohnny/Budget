@@ -20,6 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v3
         with:
+          fetch-depth: 0
           submodules: true
           lfs: false
 
@@ -32,6 +33,13 @@ jobs:
       - name: Install deps (force)
         working-directory: budgetsite
         run: npm ci --force
+
+      - name: Validate publication version
+        if: github.event_name == 'push'
+        working-directory: budgetsite
+        env:
+          BASE_SHA: ${{ github.event.before }}
+        run: node scripts/app-version.js check --base "$BASE_SHA"
 
       - name: Build
         working-directory: budgetsite

@@ -43,9 +43,12 @@ public class NotificationReaderPlugin extends Plugin {
       JSArray notifications = new JSArray();
 
       for (StatusBarNotification sbn : sbns) {
+        if (getActivity().getPackageName().equals(sbn.getPackageName())) continue;
         JSObject payload = NotificationReaderService.createPayload(sbn);
 
-        if (payload != null) {
+        if (payload != null && NotificationReaderService.isSupportedCardNotification(
+          payload.optString("package", ""), payload.optString("title", ""), payload.optString("text", "")
+        )) {
           notifications.put(payload);
         }
       }

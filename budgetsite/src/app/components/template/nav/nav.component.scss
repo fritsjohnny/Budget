@@ -85,6 +85,34 @@
   display: block;
 }
 
+.sidenav-version {
+  margin-left: auto;
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.sidenav-header .sidenav-version {
+  color: var(--nav-muted);
+  background: var(--nav-surface-soft);
+  border: 1px solid var(--nav-border);
+  border-radius: 8px;
+  padding: 4px 6px;
+}
+
+.classic-menu-header .sidenav-version {
+  color: inherit;
+}
+
+@media (max-width: 340px) {
+  .sidenav-header {
+    gap: 8px;
+    padding-inline: 10px;
+  }
+}
+
 .sidenav-header strong {
   color: var(--nav-text);
   font-size: 18px;

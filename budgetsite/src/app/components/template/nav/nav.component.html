@@ -21,6 +21,7 @@
             <strong>Menu</strong>
             <small>Navegação principal</small>
           </div>
+          <span class="sidenav-version" aria-label="Versão do aplicativo">{{ appVersionLabel }}</span>
         </div>
 
         <mat-nav-list class="navigation-list">
@@ -144,7 +145,10 @@
     </ng-container>
 
     <ng-template #classicSidenav>
-      <mat-toolbar>Menu</mat-toolbar>
+      <mat-toolbar class="classic-menu-header">
+        Menu
+        <span class="sidenav-version" aria-label="Versão do aplicativo">{{ appVersionLabel }}</span>
+      </mat-toolbar>
       <mat-nav-list>
         <a mat-list-item (click)="closeSideNav()" routerLink="/summary">
           <i class="material-icons">account_balance_wallet</i>Saldos

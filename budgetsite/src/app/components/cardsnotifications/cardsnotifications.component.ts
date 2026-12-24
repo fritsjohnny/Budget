@@ -62,7 +62,7 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
   private readonly dismissedNotificationKeys = new Set<string>();
   private readonly pendingNotificationKeys = new Set<string>();
   private readonly knownCardPostings: CardsPostings[] = [];
-  private readonly loadingCardPostingRanges = new Map<string, Promise<void>>();
+  private readonly loadingCardPostingRanges = new Map<string, Promise<boolean>>();
   private readonly loadedCardPostingRanges = new Set<string>();
   private intervalId?: ReturnType<typeof setInterval>;
   private notificationListener?: PluginListenerHandle;
@@ -198,8 +198,7 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
     this.loadingNotifications = true;
 
     try {
-      const result = await NotificationReader.getActiveNotifications();
-      console.log('[DEBUG] getActiveNotifications result:', result);
+      const result = await this.readActiveNotifications();
 
       for (const payload of result.notifications) {
         await this.addNotificationFromPayload(payload);
@@ -212,28 +211,21 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
     }
   }
 
+  private readActiveNotifications(): Promise<{ notifications: NotificationPayload[] }> {
+    return NotificationReader.getActiveNotifications();
+  }
+
   private async addNotificationFromPayload(payload: NotificationPayload): Promise<void> {
     const cardPosting = this.parseNotification(payload);
-    console.log('[DEBUG] Card posting gerado:', cardPosting);
 
     if (!cardPosting) return;
 
-    await this.loadExistingCardPostings([cardPosting]);
-
     const notificationKey = this.getNotificationKey(cardPosting);
-    const processedNotificationWasReleased =
-      this.releaseProcessedNotificationIfPostingWasDeleted(cardPosting);
-
-    if (processedNotificationWasReleased) {
-      await this.saveNotificationsToStorage();
-    }
-
     if (
       !notificationKey ||
       this.isDismissedNotification(cardPosting) ||
       this.isProcessedNotification(cardPosting) ||
       this.isDuplicate(cardPosting) ||
-      this.isCardPostingDuplicate(cardPosting) ||
       this.pendingNotificationKeys.has(notificationKey)
     ) {
       return;
@@ -242,6 +234,7 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
     this.pendingNotificationKeys.add(notificationKey);
 
     try {
+      if (!await this.loadExistingCardPostings([cardPosting]) || this.isCardPostingDuplicate(cardPosting)) return;
       this.notifications.unshift(cardPosting);
       this.sortNotificationsByDate();
       await this.saveNotificationsToStorage();
@@ -260,7 +253,6 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
   private parseNotification(
     payload: NotificationPayload
   ): CardNotification | null {
-    console.log('[DEBUG] Notification payload recebido:', payload);
 
     const text = payload.text ?? '';
     const title = payload.title ?? '';
@@ -767,7 +759,7 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
     this.knownCardPostings.push(posting);
   }
 
-  private async loadExistingCardPostings(notifications: CardNotification[]): Promise<void> {
+  private async loadExistingCardPostings(notifications: CardNotification[]): Promise<boolean> {
     this.cardsPostings?.forEach((posting) => {
       const normalizedNote = this.normalizeNotificationText(posting.note);
 
@@ -781,7 +773,7 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
       .filter((date): date is Date => !!date)
       .map(date => this.getNotificationReference(date));
 
-    if (references.length === 0) return;
+    if (references.length === 0) return true;
 
     const initialReference = references
       .map(reference => this.shiftReference(reference, 0))
@@ -791,18 +783,17 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
       .sort()
       .pop();
 
-    if (!initialReference || !finalReference) return;
+    if (!initialReference || !finalReference) return false;
 
     const rangeKey = `${initialReference}-${finalReference}`;
-    if (this.loadedCardPostingRanges.has(rangeKey)) return;
+    if (this.loadedCardPostingRanges.has(rangeKey)) return true;
 
     const runningRequest = this.loadingCardPostingRanges.get(rangeKey);
     if (runningRequest) {
-      await runningRequest;
-      return;
+      return await runningRequest;
     }
 
-    const request = new Promise<void>((resolve) => {
+    const request = new Promise<boolean>((resolve) => {
       this.cardPostingsService.readByReferences(initialReference, finalReference).subscribe({
         next: (postings) => {
           postings.forEach((posting) => {
@@ -817,16 +808,16 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
         },
         error: (error) => {
           console.error('[DEBUG] Não foi possível consultar lançamentos para deduplicação:', error);
-          resolve();
+          resolve(false);
         },
-        complete: () => resolve(),
+        complete: () => resolve(true),
       });
     });
 
     this.loadingCardPostingRanges.set(rangeKey, request);
 
     try {
-      await request;
+      return await request;
     } finally {
       this.loadingCardPostingRanges.delete(rangeKey);
     }
@@ -929,25 +920,6 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
     return !!notificationKey && this.dismissedNotificationKeys.has(notificationKey);
   }
 
-  private releaseProcessedNotificationIfPostingWasDeleted(
-    notification: CardNotification
-  ): boolean {
-    const suffix = this.getNotificationIdentitySuffix(notification);
-    if (!suffix) return false;
-
-    const hasMatchingCardPosting = this.knownCardPostings.some(posting =>
-      this.isSameNotificationPosting(posting, notification)
-    );
-
-    if (hasMatchingCardPosting) return false;
-
-    const keysToRelease = [...this.processedNotificationKeys]
-      .filter(key => key.endsWith(suffix));
-
-    keysToRelease.forEach(key => this.processedNotificationKeys.delete(key));
-    return keysToRelease.length > 0;
-  }
-
   private getNotificationIdentitySuffix(
     notification: Pick<CardNotification, 'note' | 'date'> & { notificationReceivedAt?: string }
   ): string {
@@ -965,10 +937,23 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
     const firstTimestamp = this.getNotificationReceivedTimestamp(first);
     const secondTimestamp = this.getNotificationReceivedTimestamp(second);
 
+    const sameNote = this.normalizeNotificationText(first.note) === this.normalizeNotificationText(second.note);
+    const firstC6 = this.getC6PurchaseIdentity(first.note);
+    const secondC6 = this.getC6PurchaseIdentity(second.note);
     return firstTimestamp !== null && secondTimestamp !== null &&
-      this.normalizeNotificationText(first.note) === this.normalizeNotificationText(second.note) &&
-      Math.abs(firstTimestamp - secondTimestamp) < 60000 &&
+      (sameNote || (!!firstC6 && firstC6 === secondC6)) &&
+      Math.floor(firstTimestamp / 60000) === Math.floor(secondTimestamp / 60000) &&
       Math.abs((first.totalAmount ?? first.amount ?? 0) - (second.totalAmount ?? second.amount ?? 0)) < 0.01;
+  }
+
+  private getC6PurchaseIdentity(note: string | undefined): string | null {
+    if (!note) return null;
+    const card = this.extractPhysicalCardLastFourDigits(note);
+    const current = note.match(/^\s*compra\s+aprovada\s+no\s+cart[aã]o\s+final\s+\d{4},?\s+de\s+R\$\s*(\d+(?:\.\d{3})*(?:,\d{2})?),?\s+em\s+([\s\S]+?)\s*$/i);
+    const old = note.match(/no valor de R\$\s*([\d.,]+).*?\bem\s+(.+?),?\s+foi aprovada/i);
+    const match = current ?? old;
+    if (!card || !match) return null;
+    return `${card}|${match[1].replace(/\./g, '').replace(',', '.')}|${this.normalizeNotificationText(match[2])}`;
   }
 
   async restoreNotificationForDeletedCardPosting(posting: CardsPostings): Promise<void> {
@@ -1008,40 +993,12 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
   }
 
   async reloadNotifications(): Promise<void> {
-    // Recarregar apenas republica as notificações para teste.
-    // Nunca deve abrir o cadastro automaticamente.
-    this.pendingNotificationHandled = false;
-    this.pendingNotificationRequested = false;
-    this.pendingNotificationPayload = undefined;
-    localStorage.removeItem('pendingCardNotificationOpen');
-    localStorage.removeItem('pendingCardNotificationPayload');
-
-    try {
-      await NotificationReader.clearPendingNotification();
-    } catch (error) {
-      console.warn('[DEBUG] Não foi possível limpar o clique pendente:', error);
-    }
-
-    await this.republishVisibleNotifications();
+    // Consulte novamente os lançamentos antes de aceitar notificações ativas.
+    this.loadedCardPostingRanges.clear();
+    this.knownCardPostings.length = 0;
+    if (this.notifications.length && !await this.loadExistingCardPostings(this.notifications)) return;
     await this.loadNotifications();
     await this.reconcileNotificationsWithCardPostings();
-  }
-
-    private async republishVisibleNotifications(): Promise<void> {
-    if (this.notifications.length === 0) return;
-
-    const payloads: NotificationPayload[] = this.notifications.map(notification => ({
-      package: notification.sourceAppPackageName ?? 'com.budget.app',
-      title: 'Compra detectada',
-      text: notification.note ?? '',
-      receivedAt: this.getNotificationReceivedTimestamp(notification) ?? Date.now(),
-    }));
-
-    try {
-      await NotificationReader.repostNotifications({ notifications: payloads });
-    } catch (error) {
-      console.error('[DEBUG] Não foi possível republicar as notificações visíveis:', error);
-    }
   }
 
 private isDuplicate(notification: CardNotification): boolean {

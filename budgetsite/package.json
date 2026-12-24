@@ -8,6 +8,8 @@
     "build": "ng build",
     "watch": "ng build --watch --configuration development",
     "test": "ng test",
+    "version:check": "node scripts/app-version.js check",
+    "version:bump": "node scripts/app-version.js bump",
     "production": "ng serve --configuration=production",
     "build:mobileOld": "ng build --configuration production && npx cap sync android && npx cap run android --target=RXCWC0762EX",
     "build:mobile2Old": "npx cap sync android && npx cap run android --target=RXCWC0762EX",

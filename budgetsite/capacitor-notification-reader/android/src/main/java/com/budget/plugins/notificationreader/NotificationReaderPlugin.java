@@ -82,16 +82,30 @@ public class NotificationReaderPlugin extends Plugin {
     try {
       JSArray payloads = call.getArray("notifications", new JSArray());
       Context context = getActivity().getApplicationContext();
+      // Valide todos os itens antes de alterar os alertas do Budget.
+      for (int index = 0; index < payloads.length(); index++) {
+        org.json.JSONObject source = payloads.getJSONObject(index);
+        String packageName = source.optString("package", "");
+        if (packageName.isEmpty() || context.getPackageName().equals(packageName) ||
+            source.optLong("receivedAt", 0) <= 0 ||
+            !NotificationReaderService.isSupportedCardNotification(
+              packageName, source.optString("title", ""), source.optString("text", ""))) {
+          call.reject("Notificação inválida para republicação.");
+          return;
+        }
+      }
       NotificationReaderService.clearCardNotifications(context);
-
       for (int index = 0; index < payloads.length(); index++) {
         org.json.JSONObject source = payloads.getJSONObject(index);
         JSObject payload = new JSObject();
         payload.put("package", source.optString("package", ""));
         payload.put("title", source.optString("title", ""));
         payload.put("text", source.optString("text", ""));
-        payload.put("receivedAt", source.optLong("receivedAt", System.currentTimeMillis()));
-        NotificationReaderService.repostCardNotification(context, payload);
+        payload.put("receivedAt", source.optLong("receivedAt", 0));
+        if (!NotificationReaderService.repostCardNotification(context, payload)) {
+          call.reject("Não foi possível exibir a notificação. Confira a permissão de notificações.");
+          return;
+        }
       }
 
       call.resolve();

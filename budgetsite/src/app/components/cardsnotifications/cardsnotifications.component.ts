@@ -82,6 +82,8 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
   };
 
   private loadingNotifications = false;
+  private reloadingNotifications = false;
+  private readonly notificationReader = NotificationReader;
   private initialized = false;
   validatingInvoiceClosing = false;
 
@@ -262,7 +264,7 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
     const notificationReceivedAt = receivedDate?.toISOString();
 
     // C6 também envia a data apenas no horário de recebimento da notificação.
-    if (pkg.includes('c6') || title.toLowerCase().includes('crédito')) {
+    if (pkg.includes('c6') || (!pkg && title.toLowerCase().includes('crédito'))) {
       const purchase = text.match(/^\s*compra\s+aprovada\s+no\s+cart[aã]o\s+final\s+(\d{4}),?\s+de\s+R\$\s*(\d+(?:\.\d{3})*(?:,\d{2})?),?\s+em\s+([\s\S]+?)\s*$/i);
       if (purchase) {
         if (!receivedDate) return null;
@@ -279,7 +281,7 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
 
     // C6 Bank
     if (
-      (pkg.includes('c6') || title.toLowerCase().includes('crédito')) &&
+      (pkg.includes('c6') || (!pkg && title.toLowerCase().includes('crédito'))) &&
       text.includes('no valor de R$')
     ) {
       try {
@@ -807,7 +809,7 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
           this.loadedCardPostingRanges.add(rangeKey);
         },
         error: (error) => {
-          console.error('[DEBUG] Não foi possível consultar lançamentos para deduplicação:', error);
+          console.error('[DEBUG] Falha ao consultar lançamentos para deduplicação.');
           resolve(false);
         },
         complete: () => resolve(true),
@@ -993,12 +995,61 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
   }
 
   async reloadNotifications(): Promise<void> {
-    // Consulte novamente os lançamentos antes de aceitar notificações ativas.
-    this.loadedCardPostingRanges.clear();
-    this.knownCardPostings.length = 0;
-    if (this.notifications.length && !await this.loadExistingCardPostings(this.notifications)) return;
-    await this.loadNotifications();
-    await this.reconcileNotificationsWithCardPostings();
+    if (this.reloadingNotifications) return;
+    this.reloadingNotifications = true;
+    try {
+      const active = await this.readActiveNotifications();
+      const stored: NotificationPayload[] = this.notifications
+        .filter(item => !!item.sourceAppPackageName && !!item.notificationReceivedAt)
+        .map(item => ({
+          package: item.sourceAppPackageName!,
+          title: 'Compra detectada',
+          text: item.note ?? '',
+          receivedAt: item.notificationReceivedAt
+        }));
+      const candidates = [...active.notifications, ...stored]
+      .filter(payload => !!payload.package && payload.package.toLowerCase() !== 'com.budget.app' && !!this.getPayloadReceivedDate(payload))
+        .map(payload => ({ payload, notification: this.parseNotification(payload) }))
+        .filter((item): item is { payload: NotificationPayload; notification: CardNotification } =>
+          !!item.notification && !!this.getNotificationKey(item.notification));
+
+      this.loadedCardPostingRanges.clear();
+      this.knownCardPostings.length = 0;
+      if (candidates.length && !await this.loadExistingCardPostings(candidates.map(item => item.notification))) {
+        throw new Error('Falha na consulta de lançamentos.');
+      }
+
+      const pending = new Map<string, { payload: NotificationPayload; notification: CardNotification }>();
+      for (const item of candidates) {
+        const notification = item.notification;
+        const key = this.getNotificationKey(notification);
+        if (this.isProcessedNotification(notification) || this.isDismissedNotification(notification) ||
+            this.isCardPostingDuplicate(notification) || this.pendingNotificationKeys.has(key)) continue;
+        if ([...pending.values()].some(existing => this.isSameNotificationPosting(existing.notification, notification))) continue;
+        pending.set(key, item);
+      }
+
+      const validated = [...pending.values()];
+      await this.repostValidatedNotifications(validated.map(item => ({
+        ...item.payload,
+        receivedAt: this.getPayloadReceivedDate(item.payload)!.getTime()
+      })));
+      this.notifications = validated.map(item => item.notification);
+      this.sortNotificationsByDate();
+      await this.saveNotificationsToStorage();
+      this.emitNotificationsCount();
+      console.info('[Notificações] Recarga concluída', { recebidas: active.notifications.length, pendentes: validated.length });
+      this.messenger.message(validated.length ? 'Notificações pendentes recarregadas.' : 'Nenhuma compra pendente para republicar.');
+    } catch {
+      console.warn('[Notificações] Recarga não concluída.');
+      this.messenger.errorHandler('Não foi possível validar e recarregar as notificações. Tente novamente.');
+    } finally {
+      this.reloadingNotifications = false;
+    }
+  }
+
+  private repostValidatedNotifications(notifications: NotificationPayload[]): Promise<void> {
+    return this.notificationReader.repostNotifications({ notifications });
   }
 
 private isDuplicate(notification: CardNotification): boolean {

@@ -1,5 +1,5 @@
 import { CardsNotificationsComponent } from './cardsnotifications.component';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 
 describe('C6 notification parsing', () => {
   const parse = (payload: any) => (CardsNotificationsComponent.prototype as any).parseNotification(payload);
@@ -45,9 +45,11 @@ describe('Recarga de notificações', () => {
       text: 'Compra aprovada no cartão final 1234, de R$ 34,97, em Loja Exemplo'
     };
     const component = new CardsNotificationsComponent(
-      {} as any, { readByReferences: () => of([]) } as any, {} as any, {} as any
+      {} as any, { readByReferences: () => of([]) } as any, { message: () => {}, errorHandler: () => {} } as any, {} as any
     ) as any;
     spyOn(component, 'saveNotificationsToStorage').and.resolveTo();
+    const repost = jasmine.createSpy('repostNotifications').and.resolveTo();
+    component.notificationReader = { repostNotifications: repost };
     const parsed = component.parseNotification(payload);
     const key = component.getNotificationKey(parsed);
     component.processedNotificationKeys.add(key);
@@ -55,10 +57,13 @@ describe('Recarga de notificações', () => {
     const distinct = { ...payload, receivedAt: time + 120000 };
     spyOn(component, 'readActiveNotifications').and.resolveTo({ notifications: [payload, distinct, distinct] });
     await component.reloadNotifications();
+    await component.reloadNotifications();
     expect(component.processedNotificationKeys.has(key)).toBeTrue();
     expect(component.dismissedNotificationKeys.has(key)).toBeTrue();
     expect(component.notifications.length).toBe(1);
     expect(component.notifications[0].notificationReceivedAt).toBe(new Date(time + 120000).toISOString());
+    expect(repost).toHaveBeenCalledTimes(2);
+    expect(repost.calls.mostRecent().args[0]).toEqual({ notifications: [distinct] });
   });
 
   it('não recupera lançamento existente nem aceita consulta com erro', async () => {
@@ -67,13 +72,36 @@ describe('Recarga de notificações', () => {
       text: 'Compra aprovada no cartão final 1234, de R$ 34,97, em Loja Exemplo'
     };
     const service: any = { readByReferences: () => of([]) };
-    const component = new CardsNotificationsComponent({} as any, service as any, {} as any, {} as any) as any;
+    const component = new CardsNotificationsComponent({} as any, service as any, { message: () => {}, errorHandler: () => {} } as any, {} as any) as any;
     spyOn(component, 'saveNotificationsToStorage').and.resolveTo();
+    const repost = jasmine.createSpy('repostNotifications').and.resolveTo();
+    component.notificationReader = { repostNotifications: repost };
     const parsed = component.parseNotification(payload);
     spyOn(component, 'readActiveNotifications').and.resolveTo({ notifications: [payload] });
     spyOn(service, 'readByReferences').and.returnValue(of([{ ...parsed, id: 1 }]));
     await component.reloadNotifications();
     expect(component.notifications.length).toBe(0);
+    expect(repost).toHaveBeenCalledOnceWith({ notifications: [] });
+  });
+
+  it('não republica se a consulta falhar e permite tentar novamente', async () => {
+    const payload = {
+      package: 'com.example.c6', title: 'Compra no crédito aprovada', receivedAt: 1798113240000,
+      text: 'Compra aprovada no cartão final 1234, de R$ 34,97, em Loja Exemplo'
+    };
+    const service: any = { readByReferences: () => throwError(() => new Error('offline')) };
+    const messenger = { message: jasmine.createSpy(), errorHandler: jasmine.createSpy() };
+    const component = new CardsNotificationsComponent({} as any, service, messenger as any, {} as any) as any;
+    spyOn(component, 'readActiveNotifications').and.resolveTo({ notifications: [payload] });
+    const repost = jasmine.createSpy('repostNotifications').and.resolveTo();
+    component.notificationReader = { repostNotifications: repost };
+    await component.reloadNotifications();
+    expect(repost).not.toHaveBeenCalled();
+    expect(messenger.errorHandler).toHaveBeenCalled();
+    service.readByReferences = () => of([]);
+    spyOn(component, 'saveNotificationsToStorage').and.resolveTo();
+    await component.reloadNotifications();
+    expect(repost).toHaveBeenCalledOnceWith({ notifications: [payload] });
   });
 
   it('compara formatos C6 pelo cartão, loja, valor e minuto', () => {

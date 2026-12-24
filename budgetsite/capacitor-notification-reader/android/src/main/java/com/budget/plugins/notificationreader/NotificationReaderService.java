@@ -190,14 +190,14 @@ public class NotificationReaderService extends NotificationListenerService {
     }
   }
 
-  public static void repostCardNotification(Context context, JSObject payload) {
+  public static boolean repostCardNotification(Context context, JSObject payload) {
     Context notificationContext = serviceInstance != null ? serviceInstance : context;
     if (notificationContext == null) {
       Log.w(TAG, "Contexto indisponível para republicação.");
-      return;
+      return false;
     }
 
-    showCardNotification(notificationContext, payload);
+    return showCardNotification(notificationContext, payload);
   }
 
   public static void clearPendingNotification(Intent intent) {
@@ -241,7 +241,7 @@ public class NotificationReaderService extends NotificationListenerService {
       (normalizedPackage.contains("picpay") || normalizedTitle.contains("cashback")) &&
       normalizedText.matches("(?s).*r\\$\\s*[\\d.,]+.*\\bem\\s+.+?\\s+aprovada\\b.*");
     boolean isC6Purchase =
-      (normalizedPackage.contains("c6") || normalizedTitle.contains("crédito")) &&
+      (normalizedPackage.contains("c6") || (normalizedPackage.isEmpty() && normalizedTitle.contains("crédito"))) &&
       (normalizedText.matches("(?s).*no valor de r\\$\\s*[\\d.,]+.*\\bem\\s+.+?foi aprovada\\b.*") ||
        normalizedText.matches("(?s)\\s*compra\\s+aprovada\\s+no\\s+cart[aã]o\\s+final\\s+\\d{4},?\\s+de\\s+r\\$\\s*[\\d.,]+,?\\s+em\\s+\\S.+"));
     boolean isNubankPurchase =
@@ -254,14 +254,14 @@ public class NotificationReaderService extends NotificationListenerService {
     return isPicPayPurchase || isC6Purchase || isNubankPurchase || isAmazonCardPurchase;
   }
 
-  private static void showCardNotification(Context context, JSObject payload) {
+  private static boolean showCardNotification(Context context, JSObject payload) {
     try {
       NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
 
       if (manager == null || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
           !manager.areNotificationsEnabled())) {
         Log.w(TAG, "Notificações do Budget estão desativadas no Android.");
-        return;
+        return false;
       }
 
       createNotificationChannel(manager);
@@ -277,7 +277,7 @@ public class NotificationReaderService extends NotificationListenerService {
 
       if (launcherIntent == null || launcherIntent.getComponent() == null) {
         Log.w(TAG, "Não foi possível localizar a Activity principal do BudgetApp.");
-        return;
+        return false;
       }
 
       Intent notificationIntent = new Intent();
@@ -330,11 +330,13 @@ public class NotificationReaderService extends NotificationListenerService {
         .setPriority(Notification.PRIORITY_HIGH);
 
       manager.notify(requestCode, builder.build());
+      return true;
     } catch (SecurityException error) {
       Log.e(TAG, "Sem permissão para exibir a notificação do Budget.", error);
     } catch (Exception error) {
       Log.e(TAG, "Erro ao exibir notificação de compra detectada.", error);
     }
+    return false;
   }
 
   private static void createNotificationChannel(NotificationManager manager) {

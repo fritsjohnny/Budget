@@ -269,6 +269,22 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
     const receivedDate = this.getPayloadReceivedDate(payload);
     const notificationReceivedAt = receivedDate?.toISOString();
 
+    // C6 também envia a data apenas no horário de recebimento da notificação.
+    if (pkg.includes('c6') || title.toLowerCase().includes('crédito')) {
+      const purchase = text.match(/^\s*compra\s+aprovada\s+no\s+cart[aã]o\s+final\s+(\d{4}),?\s+de\s+R\$\s*(\d+(?:\.\d{3})*(?:,\d{2})?),?\s+em\s+([\s\S]+?)\s*$/i);
+      if (purchase) {
+        if (!receivedDate) return null;
+        const amount = Number(purchase[2].replace(/\./g, '').replace(',', '.'));
+        const description = purchase[3].replace(/\s+/g, ' ').trim();
+        if (!Number.isFinite(amount) || amount <= 0 || !description) return null;
+        return {
+          amount, date: receivedDate, description, note: text,
+          detectedPhysicalCardLastFourDigits: purchase[1],
+          sourceAppPackageName, notificationReceivedAt
+        } as CardNotification;
+      }
+    }
+
     // C6 Bank
     if (
       (pkg.includes('c6') || title.toLowerCase().includes('crédito')) &&
@@ -482,7 +498,7 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
     if (payload.receivedAt === undefined || payload.receivedAt === null) return null;
 
     const receivedDate = new Date(payload.receivedAt);
-    return Number.isNaN(receivedDate.getTime()) ? null : receivedDate;
+    return Number.isNaN(receivedDate.getTime()) || receivedDate.getTime() <= 0 ? null : receivedDate;
   }
 
   private findCardByNotificationText(notification: CardNotification): Cards | undefined {

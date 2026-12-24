@@ -329,7 +329,7 @@ describe('YieldService - múltiplas aplicações', () => {
   it('Mercado Pago escolhe a taxa CDI em relação à data do lançamento', () => {
     const service = createService();
     const targetDate = service.resolveCdiTargetDate(
-      { ...account, cdiRateLagDays: 1 },
+      { ...account, cdiRateLagDays: 1 } as Accounts,
       new Date(2026, 10, 25, 12)
     );
 

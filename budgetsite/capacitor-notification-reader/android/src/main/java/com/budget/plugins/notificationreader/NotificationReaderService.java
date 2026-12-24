@@ -80,14 +80,20 @@ public class NotificationReaderService extends NotificationListenerService {
 
     CharSequence titleChar = sbn.getNotification().extras.getCharSequence("android.title");
     CharSequence textChar = sbn.getNotification().extras.getCharSequence("android.text");
+    CharSequence bigText = sbn.getNotification().extras.getCharSequence("android.bigText");
+    String title = titleChar != null ? titleChar.toString() : "";
+    String text = textChar != null ? textChar.toString() : "";
+    if (bigText != null && isSupportedCardNotification(sbn.getPackageName(), title, bigText.toString())) {
+      text = bigText.toString();
+    }
 
     JSObject payload = new JSObject();
     payload.put("package", sbn.getPackageName());
-    payload.put("title", titleChar != null ? titleChar.toString() : "");
-    payload.put("text", textChar != null ? textChar.toString() : "");
+    payload.put("title", title);
+    payload.put("text", text);
     payload.put(
       "receivedAt",
-      sbn.getPostTime() > 0 ? sbn.getPostTime() : System.currentTimeMillis()
+      sbn.getPostTime()
     );
 
     return payload;
@@ -226,7 +232,7 @@ public class NotificationReaderService extends NotificationListenerService {
     }
   }
 
-  private boolean isSupportedCardNotification(String packageName, String title, String text) {
+  static boolean isSupportedCardNotification(String packageName, String title, String text) {
     String normalizedPackage = packageName.toLowerCase();
     String normalizedTitle = title.toLowerCase();
     String normalizedText = text.toLowerCase();
@@ -236,7 +242,8 @@ public class NotificationReaderService extends NotificationListenerService {
       normalizedText.matches("(?s).*r\\$\\s*[\\d.,]+.*\\bem\\s+.+?\\s+aprovada\\b.*");
     boolean isC6Purchase =
       (normalizedPackage.contains("c6") || normalizedTitle.contains("crédito")) &&
-      normalizedText.matches("(?s).*no valor de r\\$\\s*[\\d.,]+.*\\bem\\s+.+?foi aprovada\\b.*");
+      (normalizedText.matches("(?s).*no valor de r\\$\\s*[\\d.,]+.*\\bem\\s+.+?foi aprovada\\b.*") ||
+       normalizedText.matches("(?s)\\s*compra\\s+aprovada\\s+no\\s+cart[aã]o\\s+final\\s+\\d{4},?\\s+de\\s+r\\$\\s*[\\d.,]+,?\\s+em\\s+\\S.+"));
     boolean isNubankPurchase =
       normalizedPackage.equals("com.nu.production") &&
       normalizedText.matches("(?s).*r\\$\\s*[\\d.,]+.*\\bem\\s+.+?\\s+para o cartão\\b.*");

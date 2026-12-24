@@ -1,6 +1,7 @@
 import { Cards } from 'src/app/models/cards.model';
 import { CardsPostings } from 'src/app/models/cardspostings.model';
 import { CardsPhysicalCard } from 'src/app/models/cardsphysicalcard.model';
+import { getC6NotePurchaseDate } from './c6-purchase';
 
 export interface ReconciliationNotification {
   date: Date | string;
@@ -79,8 +80,10 @@ function matchStrength(
   notification: ReconciliationNotification, posting: CardsPostings, cards: Cards[], physicalCards: CardsPhysicalCard[]
 ): number {
   if (!posting.id || !amountMatches(notification, posting)) return 0;
-  const notificationDay = purchaseDay(notification.notificationReceivedAt ?? notification.date);
-  if (!notificationDay || notificationDay !== purchaseDay(posting.date)) return 0;
+  const c6PurchaseDate = getC6NotePurchaseDate(notification.note);
+  const postingPurchaseDate = c6PurchaseDate ? getC6NotePurchaseDate(posting.note) : null;
+  const notificationDay = purchaseDay(c6PurchaseDate ?? notification.notificationReceivedAt ?? notification.date);
+  if (!notificationDay || notificationDay !== purchaseDay(postingPurchaseDate ?? posting.date)) return 0;
 
   const source = notification.sourceAppPackageName?.trim().toLowerCase();
   const card = cards.find(item => item.id === posting.cardId) ?? posting.card;
@@ -101,8 +104,8 @@ function matchStrength(
   const sameMerchant = !!merchant && (merchant === normalize(posting.description) || merchant === merchantFromNote(posting.note));
   if (!sameCard || (!sameNote && !sameMerchant)) return 0;
 
-  const received = notification.notificationReceivedAt ? new Date(notification.notificationReceivedAt) : null;
-  const posted = new Date(posting.date);
+  const received = c6PurchaseDate ?? (notification.notificationReceivedAt ? new Date(notification.notificationReceivedAt) : null);
+  const posted = postingPurchaseDate ?? new Date(posting.date);
   const dateOnly = typeof posting.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(posting.date);
   const hasPostingTime = !dateOnly && !Number.isNaN(posted.getTime()) &&
     (posted.getHours() !== 0 || posted.getMinutes() !== 0 || posted.getSeconds() !== 0);

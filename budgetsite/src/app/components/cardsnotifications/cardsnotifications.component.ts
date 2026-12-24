@@ -21,6 +21,7 @@ import { finalize, map, switchMap } from 'rxjs/operators';
 import { prepareApiDates } from 'src/app/utils/api-date.util';
 import { forkJoin } from 'rxjs';
 import { hasPossibleNotificationPosting, reconcileNotificationPostings, resolveNotificationCard } from './notification-reconciliation';
+import { getC6NotePurchaseDate, normalizeC6Merchant, parseC6Purchase, parseC6PurchaseDate } from './c6-purchase';
 
 interface CardNotification extends CardsPostings {
   sourceAppPackageName?: string;
@@ -189,19 +190,49 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
       const parsed: unknown = JSON.parse(stored.value);
 
       if (Array.isArray(parsed)) {
-        this.notifications = parsed.filter((notification): notification is CardNotification =>
+        let repaired = false;
+        const restored = parsed.map(notification => {
+          if (!notification || typeof notification !== 'object') return notification;
+          const result = this.repairPersistedC6Notification(notification as CardNotification);
+          if (result !== notification) repaired = true;
+          return result;
+        });
+        this.notifications = restored.filter((notification): notification is CardNotification =>
           !!notification &&
           typeof notification === 'object' &&
           !this.isProcessedNotification(notification as CardNotification) &&
           !this.isDismissedNotification(notification as CardNotification)
         );
         this.sortNotificationsByDate();
+        if (repaired) {
+          try {
+            await Preferences.set({ key: this.STORAGE_KEY, value: JSON.stringify(restored) });
+          } catch {
+            console.warn('[Notificações] Não foi possível salvar a atualização da lista C6.');
+          }
+        }
       }
     } catch (error) {
       console.error('[DEBUG] Não foi possível restaurar notificações persistidas:', error);
     }
 
     this.emitNotificationsCount();
+  }
+
+  private repairPersistedC6Notification(notification: CardNotification): CardNotification {
+    if (!notification.sourceAppPackageName?.toLowerCase().includes('c6') || !notification.note) return notification;
+    const purchase = parseC6Purchase(notification.note);
+    if (!purchase?.purchaseDate) return notification;
+    const oldDate = this.getNotificationDate(notification.date);
+    if (!oldDate) return notification;
+    if (notification.description === purchase.merchant && oldDate?.getTime() === purchase.purchaseDate.getTime()) {
+      return notification;
+    }
+    const repaired = { ...notification, description: purchase.merchant, date: purchase.purchaseDate };
+    if (this.getNotificationKey(repaired) !== this.getNotificationKey(notification)) {
+      repaired.notificationReceivedAt = oldDate.toISOString();
+    }
+    return this.getNotificationKey(repaired) === this.getNotificationKey(notification) ? repaired : notification;
   }
 
   private async loadReconciledPostings(): Promise<void> {
@@ -298,18 +329,17 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
 
     // C6 também envia a data apenas no horário de recebimento da notificação.
     if (pkg.includes('c6') || (!pkg && title.toLowerCase().includes('crédito'))) {
-      const purchase = text.match(/^\s*compra\s+aprovada\s+no\s+cart[aã]o\s+final\s+(\d{4}),?\s+de\s+R\$\s*(\d+(?:\.\d{3})*(?:,\d{2})?),?\s+em\s+([\s\S]+?)\s*$/i);
+      const purchase = parseC6Purchase(text);
       if (purchase) {
         if (!receivedDate) return null;
-        const amount = Number(purchase[2].replace(/\./g, '').replace(',', '.'));
-        const description = purchase[3].replace(/\s+/g, ' ').trim();
-        if (!Number.isFinite(amount) || amount <= 0 || !description) return null;
         return {
-          amount, date: receivedDate, description, note: text,
-          detectedPhysicalCardLastFourDigits: purchase[1],
+          amount: purchase.amount, date: purchase.purchaseDate ?? receivedDate,
+          description: purchase.merchant, note: text,
+          detectedPhysicalCardLastFourDigits: purchase.lastFour,
           sourceAppPackageName, notificationReceivedAt
         } as CardNotification;
       }
+      if (/^\s*compra\s+aprovada\s+no\s+cart[aã]o\s+final\s+\d{4},?\s+de\s+R\$/i.test(text)) return null;
     }
 
     // C6 Bank
@@ -330,22 +360,9 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
         const amount = parseFloat(
           valorMatch[1].replace('.', '').replace(',', '.')
         );
-        const date = new Date(
-          `${dataMatch[1].split('/').reverse().join('-')}T${dataMatch[2]}:00`
-        );
-        let description = lojaMatch[1].trim();
-
-        // Remove sufixos como ", BRA", "SP", etc. no final
-        description = description.replace(/[, ]+\b(BRA|USA|SP|RJ|MG|AM|CE|PE|BA|DF)\b[\s,.]*$/i, '');
-
-        // Remove capital brasileira somente se estiver no FINAL da descrição
-        description = description.replace(this.getCapitaisRegex(), '');
-
-        // Normaliza espaços internos duplicados
-        description = description.replace(/\s{2,}/g, ' ').trim();
-
-        // Substitui múltiplos espaços internos por único espaço
-        description = description.replace(/\s{2,}/g, ' ').trim();
+        const date = parseC6PurchaseDate(dataMatch[1], dataMatch[2]);
+        if (!date || !Number.isFinite(amount) || amount <= 0) return null;
+        const description = normalizeC6Merchant(lojaMatch[1]);
 
         return {
           amount,
@@ -1024,12 +1041,13 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
     first: Pick<CardNotification, 'note' | 'date' | 'amount' | 'totalAmount'> & { notificationReceivedAt?: string },
     second: Pick<CardNotification, 'note' | 'date' | 'amount' | 'totalAmount'> & { notificationReceivedAt?: string }
   ): boolean {
-    const firstTimestamp = this.getNotificationReceivedTimestamp(first);
-    const secondTimestamp = this.getNotificationReceivedTimestamp(second);
-
     const sameNote = this.normalizeNotificationText(first.note) === this.normalizeNotificationText(second.note);
     const firstC6 = this.getC6PurchaseIdentity(first.note);
     const secondC6 = this.getC6PurchaseIdentity(second.note);
+    const firstTimestamp = (firstC6 && getC6NotePurchaseDate(first.note)?.getTime()) ||
+      this.getNotificationReceivedTimestamp(first);
+    const secondTimestamp = (secondC6 && getC6NotePurchaseDate(second.note)?.getTime()) ||
+      this.getNotificationReceivedTimestamp(second);
     return firstTimestamp !== null && secondTimestamp !== null &&
       (sameNote || (!!firstC6 && firstC6 === secondC6)) &&
       Math.floor(firstTimestamp / 60000) === Math.floor(secondTimestamp / 60000) &&
@@ -1039,11 +1057,12 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
   private getC6PurchaseIdentity(note: string | undefined): string | null {
     if (!note) return null;
     const card = this.extractPhysicalCardLastFourDigits(note);
-    const current = note.match(/^\s*compra\s+aprovada\s+no\s+cart[aã]o\s+final\s+\d{4},?\s+de\s+R\$\s*(\d+(?:\.\d{3})*(?:,\d{2})?),?\s+em\s+([\s\S]+?)\s*$/i);
+    const current = parseC6Purchase(note);
     const old = note.match(/no valor de R\$\s*([\d.,]+).*?\bem\s+(.+?),?\s+foi aprovada/i);
-    const match = current ?? old;
-    if (!card || !match) return null;
-    return `${card}|${match[1].replace(/\./g, '').replace(',', '.')}|${this.normalizeNotificationText(match[2])}`;
+    if (!card || (!current && !old)) return null;
+    const amount = current ? current.amount : Number(old![1].replace(/\./g, '').replace(',', '.'));
+    const merchant = current ? current.merchant : normalizeC6Merchant(old![2]);
+    return `${card}|${amount}|${this.normalizeNotificationText(merchant)}`;
   }
 
   async restoreNotificationForDeletedCardPosting(posting: CardsPostings): Promise<void> {
@@ -1197,39 +1216,6 @@ private isDuplicate(notification: CardNotification): boolean {
       posting.detectedPhysicalCardLastFourDigits ??
       this.extractPhysicalCardLastFourDigits(posting.note ?? '');
     return !(lastFour && postingLastFour && lastFour !== postingLastFour);
-  }
-
-  // Transforma um texto em um padrão regex que aceita versões com e sem acento
-  private toAccentInsensitivePattern(text: string): string {
-    // remove acentos para obter as letras "base"
-    const base = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-    // substitui vogais/ç por classes que aceitam todas as variantes com/sem acento
-    return base
-      .replace(/a/gi, '[aàáâãä]')
-      .replace(/e/gi, '[eèéêë]')
-      .replace(/i/gi, '[iìíîï]')
-      .replace(/o/gi, '[oòóôõö]')
-      .replace(/u/gi, '[uùúûü]')
-      .replace(/c/gi, '[cç]');
-  }
-
-  // Lista enxuta (com acentos corretos, apenas uma vez)
-  private getCapitaisBrasilBase(): string[] {
-    return [
-      'RIO BRANCO', 'MACEIÓ', 'MACAPÁ', 'MANAUS', 'SALVADOR', 'FORTALEZA',
-      'BRASÍLIA', 'VITÓRIA', 'GOIÂNIA', 'SÃO LUÍS', 'CUIABÁ', 'CAMPO GRANDE',
-      'BELO HORIZONTE', 'BELÉM', 'JOÃO PESSOA', 'CURITIBA', 'RECIFE',
-      'TERESINA', 'RIO DE JANEIRO', 'NATAL', 'PORTO ALEGRE', 'PORTO VELHO',
-      'BOA VISTA', 'FLORIANÓPOLIS', 'SÃO PAULO', 'ARACAJU', 'PALMAS', 'JOINVILLE'
-    ];
-  }
-
-  // Gera UMA regex acento‑insensível para remover a capital se estiver no final
-  private getCapitaisRegex(): RegExp {
-    const patterns = this.getCapitaisBrasilBase()
-      .map(c => this.toAccentInsensitivePattern(c));
-    // \s+  (espaço antes), (capital) no fim, seguido de espaços/vírgula/ponto opcionais
-    return new RegExp(`\\s+(?:${patterns.join('|')})\\b[\\s,.]*$`, 'i');
   }
 
   ngOnChanges(changes: SimpleChanges): void {

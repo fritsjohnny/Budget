@@ -107,7 +107,6 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
     this.notificationListener = await NotificationReader.addListener(
       'notificationReceived',
       (payload) => {
-        console.log('[DEBUG] Nova notificação recebida:', payload);
         void this.addNotificationFromPayload(payload);
       }
     );
@@ -999,15 +998,8 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
     this.reloadingNotifications = true;
     try {
       const active = await this.readActiveNotifications();
-      const stored: NotificationPayload[] = this.notifications
-        .filter(item => !!item.sourceAppPackageName && !!item.notificationReceivedAt)
-        .map(item => ({
-          package: item.sourceAppPackageName!,
-          title: 'Compra detectada',
-          text: item.note ?? '',
-          receivedAt: item.notificationReceivedAt
-        }));
-      const candidates = [...active.notifications, ...stored]
+      // A fila persistida serve à tela. Somente o Android fornece os originais ativos.
+      const candidates = active.notifications
       .filter(payload => !!payload.package && payload.package.toLowerCase() !== 'com.budget.app' && !!this.getPayloadReceivedDate(payload))
         .map(payload => ({ payload, notification: this.parseNotification(payload) }))
         .filter((item): item is { payload: NotificationPayload; notification: CardNotification } =>
@@ -1030,15 +1022,45 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
       }
 
       const validated = [...pending.values()];
+      const identifiedCards = validated.filter(({ notification }) => {
+        const source = notification.sourceAppPackageName?.trim().toLowerCase();
+        return !!(this.findCardByNotificationText(notification)?.id ||
+          (source && this.cardsList?.some(card => card.id && card.appPackageName?.trim().toLowerCase() === source)));
+      }).length;
+      const sameDayCandidates = validated.filter(({ notification }) => {
+        const source = notification.sourceAppPackageName?.trim().toLowerCase();
+        const card = this.findCardByNotificationText(notification) ??
+          (source ? this.cardsList?.find(item => item.appPackageName?.trim().toLowerCase() === source) : undefined);
+        const date = this.getNotificationDate(notification.date);
+        if (!card?.id || !date) return false;
+        return this.knownCardPostings.some(posting => {
+          const postingDate = this.getNotificationDate(posting.date);
+          return posting.cardId === card.id && this.isSameCardForNotification(posting, notification) &&
+            !!postingDate && postingDate.toDateString() === date.toDateString() &&
+            Math.abs((posting.totalAmount ?? posting.amount) - (notification.totalAmount ?? notification.amount)) < 0.01;
+        });
+      }).length;
       await this.repostValidatedNotifications(validated.map(item => ({
         ...item.payload,
         receivedAt: this.getPayloadReceivedDate(item.payload)!.getTime()
       })));
-      this.notifications = validated.map(item => item.notification);
+      // Preserve pendências armazenadas mesmo quando o alerta original já saiu da bandeja.
+      for (const item of validated) {
+        if (!this.isDuplicate(item.notification)) {
+          this.notifications.push(item.notification);
+        }
+      }
       this.sortNotificationsByDate();
       await this.saveNotificationsToStorage();
       this.emitNotificationsCount();
-      console.info('[Notificações] Recarga concluída', { recebidas: active.notifications.length, pendentes: validated.length });
+      console.info('[Notificações] Recarga concluída', {
+        originais: active.notifications.length,
+        pendentesValidadas: validated.length,
+        armazenadas: this.notifications.length,
+        possiveisMesmoDia: sameDayCandidates,
+        cartoesIdentificados: identifiedCards,
+        lancamentosComNota: this.knownCardPostings.length
+      });
       this.messenger.message(validated.length ? 'Notificações pendentes recarregadas.' : 'Nenhuma compra pendente para republicar.');
     } catch {
       console.warn('[Notificações] Recarga não concluída.');
@@ -1060,7 +1082,22 @@ private isDuplicate(notification: CardNotification): boolean {
   }
 
   private isCardPostingDuplicate(notification: CardNotification): boolean {
-    return this.knownCardPostings.some(posting => this.isSameNotificationPosting(posting, notification));
+    return this.knownCardPostings.some(posting => {
+      if (!this.isSameCardForNotification(posting, notification)) return false;
+      return this.isSameNotificationPosting(posting, notification);
+    });
+  }
+
+  private isSameCardForNotification(posting: CardsPostings, notification: CardNotification): boolean {
+    const source = notification.sourceAppPackageName?.trim().toLowerCase();
+    const card = this.findCardByNotificationText(notification) ??
+      (source ? this.cardsList?.find(item => item.appPackageName?.trim().toLowerCase() === source) : undefined);
+    const lastFour = notification.detectedPhysicalCardLastFourDigits;
+    if (card?.id && posting.cardId && card.id !== posting.cardId) return false;
+    const postingLastFour = posting.physicalCard?.lastFourDigits ??
+      posting.detectedPhysicalCardLastFourDigits ??
+      this.extractPhysicalCardLastFourDigits(posting.note ?? '');
+    return !(lastFour && postingLastFour && lastFour !== postingLastFour);
   }
 
   // Transforma um texto em um padrão regex que aceita versões com e sem acento

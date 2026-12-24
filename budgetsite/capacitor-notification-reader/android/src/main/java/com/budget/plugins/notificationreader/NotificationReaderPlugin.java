@@ -44,6 +44,7 @@ public class NotificationReaderPlugin extends Plugin {
 
       for (StatusBarNotification sbn : sbns) {
         if (getActivity().getPackageName().equals(sbn.getPackageName())) continue;
+        if ((sbn.getNotification().flags & android.app.Notification.FLAG_GROUP_SUMMARY) != 0) continue;
         JSObject payload = NotificationReaderService.createPayload(sbn);
 
         if (payload != null && NotificationReaderService.isSupportedCardNotification(
@@ -82,6 +83,22 @@ public class NotificationReaderPlugin extends Plugin {
     try {
       JSArray payloads = call.getArray("notifications", new JSArray());
       Context context = getActivity().getApplicationContext();
+      StatusBarNotification[] active = NotificationReaderService.fetchActiveNotifications();
+      if (active == null) {
+        call.reject("Não foi possível verificar as notificações originais.");
+        return;
+      }
+      java.util.Map<String, JSObject> originals = new java.util.HashMap<>();
+      for (StatusBarNotification sbn : active) {
+        if (context.getPackageName().equals(sbn.getPackageName()) ||
+            (sbn.getNotification().flags & android.app.Notification.FLAG_GROUP_SUMMARY) != 0) continue;
+        JSObject original = NotificationReaderService.createPayload(sbn);
+        if (original != null && NotificationReaderService.isSupportedCardNotification(
+            original.optString("package", ""), original.optString("title", ""), original.optString("text", ""))) {
+          originals.put(sbn.getKey(), original);
+        }
+      }
+      java.util.Map<String, JSObject> verified = new java.util.LinkedHashMap<>();
       // Valide todos os itens antes de alterar os alertas do Budget.
       for (int index = 0; index < payloads.length(); index++) {
         org.json.JSONObject source = payloads.getJSONObject(index);
@@ -93,15 +110,17 @@ public class NotificationReaderPlugin extends Plugin {
           call.reject("Notificação inválida para republicação.");
           return;
         }
+        JSObject original = originals.get(source.optString("notificationKey", ""));
+        // O alerta pode ter sido removido ou atualizado durante a consulta de lançamentos.
+        if (original != null &&
+            packageName.equals(original.optString("package", "")) &&
+            source.optString("text", "").equals(original.optString("text", "")) &&
+            source.optLong("receivedAt", 0) == original.optLong("receivedAt", 0)) {
+          verified.put(source.optString("notificationKey"), original);
+        }
       }
       NotificationReaderService.clearCardNotifications(context);
-      for (int index = 0; index < payloads.length(); index++) {
-        org.json.JSONObject source = payloads.getJSONObject(index);
-        JSObject payload = new JSObject();
-        payload.put("package", source.optString("package", ""));
-        payload.put("title", source.optString("title", ""));
-        payload.put("text", source.optString("text", ""));
-        payload.put("receivedAt", source.optLong("receivedAt", 0));
+      for (JSObject payload : verified.values()) {
         if (!NotificationReaderService.repostCardNotification(context, payload)) {
           call.reject("Não foi possível exibir a notificação. Confira a permissão de notificações.");
           return;

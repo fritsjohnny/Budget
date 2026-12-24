@@ -89,6 +89,7 @@ public class NotificationReaderService extends NotificationListenerService {
 
     JSObject payload = new JSObject();
     payload.put("package", sbn.getPackageName());
+    payload.put("notificationKey", sbn.getKey());
     payload.put("title", title);
     payload.put("text", text);
     payload.put(

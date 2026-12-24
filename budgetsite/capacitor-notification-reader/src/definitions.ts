@@ -3,6 +3,7 @@ export interface NotificationPayload {
   title: string;
   text: string;
   receivedAt?: number | string;
+  notificationKey?: string;
 }
 
 export interface NotificationReaderPlugin {

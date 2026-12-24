@@ -38,6 +38,52 @@ describe('C6 notification parsing', () => {
 });
 
 describe('Recarga de notificações', () => {
+  it('republica só originais ativos e preserva as 14 pendências armazenadas', async () => {
+    const time = new Date(2026, 11, 24, 10, 54).getTime();
+    const payload = (index: number) => ({
+      package: 'com.example.c6', title: 'Compra no crédito aprovada',
+      notificationKey: 'synthetic-' + index, receivedAt: time + index * 60000,
+      text: 'Compra aprovada no cartão final 1234, de R$ 34,97, em Loja Exemplo'
+    });
+    const component = new CardsNotificationsComponent(
+      {} as any, { readByReferences: () => of([]) } as any, { message: () => {}, errorHandler: () => {} } as any, {} as any
+    ) as any;
+    spyOn(component, 'saveNotificationsToStorage').and.resolveTo();
+    const repost = jasmine.createSpy('repostNotifications').and.resolveTo();
+    component.notificationReader = { repostNotifications: repost };
+    component.notifications = Array.from({ length: 14 }, (_, index) => component.parseNotification(payload(index)));
+    component.processedNotificationKeys.add(component.getNotificationKey(component.notifications[0]));
+    component.dismissedNotificationKeys.add(component.getNotificationKey(component.notifications[1]));
+    spyOn(component, 'readActiveNotifications').and.resolveTo({ notifications: [payload(0), payload(1), payload(2)] });
+    await component.reloadNotifications();
+    await component.reloadNotifications();
+    expect(component.notifications.length).toBe(14);
+    expect(repost).toHaveBeenCalledTimes(2);
+    expect(repost.calls.allArgs()).toEqual([
+      [{ notifications: [payload(2)] }],
+      [{ notifications: [payload(2)] }]
+    ]);
+  });
+
+  it('respeita cartão, final e horário ao comparar lançamentos', () => {
+    const component = new CardsNotificationsComponent({} as any, {} as any, {} as any, {} as any) as any;
+    component.cardsList = [{ id: 7, name: 'Exemplo', appPackageName: 'com.example.c6' }];
+    const date = new Date(2026, 11, 24, 10, 54);
+    const notification = component.parseNotification({
+      package: 'com.example.c6', title: 'Compra no crédito aprovada', receivedAt: date.getTime(),
+      text: 'Compra aprovada no cartão final 1234, de R$ 34,97, em Loja Exemplo'
+    });
+    const posting = { ...notification, cardId: 7 };
+    component.knownCardPostings.push({ ...posting, cardId: 8 });
+    expect(component.isCardPostingDuplicate(notification)).toBeFalse();
+    component.knownCardPostings.push({ ...posting, physicalCard: { lastFourDigits: '9999' } });
+    expect(component.isCardPostingDuplicate(notification)).toBeFalse();
+    component.knownCardPostings.push({ ...posting, date: new Date(date.getTime() + 120000), notificationReceivedAt: undefined });
+    expect(component.isCardPostingDuplicate(notification)).toBeFalse();
+    component.knownCardPostings.push(posting);
+    expect(component.isCardPostingDuplicate(notification)).toBeTrue();
+  });
+
   it('preserva históricos e aceita somente compras ainda não lançadas', async () => {
     const time = new Date(2026, 11, 24, 10, 54).getTime();
     const payload = {

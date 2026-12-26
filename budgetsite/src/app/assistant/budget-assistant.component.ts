@@ -130,6 +130,7 @@ export class BudgetAssistantComponent implements AfterViewInit, AfterViewChecked
   neuralEnabled = false;
   neuralBusy = false;
   neuralConsent = false;
+  settingsStatus = '';
   async loadNeuralStatus(): Promise<void> {
     if (!this.native) return;
     try {
@@ -471,10 +472,21 @@ export class BudgetAssistantComponent implements AfterViewInit, AfterViewChecked
     this.insightsEnabled = enabled;
     if (this.context) {
       this.context.insightsEnabled = enabled;
-      try { await this.context.save(); } catch { this.message = 'Não foi possível salvar a preferência de alertas.'; }
+      try { await this.context.save(); } catch { this.settingsStatus = 'Não foi possível salvar a preferência de alertas.'; return; }
     }
     try { await ScheduledLocalInsights.configure(enabled, enabled ? this.insights : [], enabled ? await this.context?.ownerId() : undefined); }
-    catch { this.message = 'Alertas agendados indisponíveis. Confira a permissão de notificações do Android.'; }
+    catch (error) {
+      const denied = (error as { code?: string })?.code === 'NOTIFICATIONS_DENIED';
+      this.settingsStatus = denied ? 'Permissão de notificações negada no Android.' : 'Não foi possível agendar os alertas locais.';
+      if (enabled) {
+        this.insightsEnabled = false;
+        if (this.context) {
+          this.context.insightsEnabled = false;
+          try { await this.context.save(); } catch { this.settingsStatus += ' Não foi possível salvar a preferência.'; }
+        }
+      }
+      return;
+    }
     if (enabled) await this.refreshInsights();
     else { this.insights = []; this.cachedInsightSummary = undefined; }
   }
@@ -483,7 +495,7 @@ export class BudgetAssistantComponent implements AfterViewInit, AfterViewChecked
     if (this.contextLoading) await this.contextLoading;
     if (!await this.context?.ownerId()) {
       this.toolsEnabled = false;
-      this.message = 'Entre novamente para salvar a permissão de consultas.';
+      this.settingsStatus = 'Sessão indisponível para salvar a permissão de consultas.';
       return;
     }
     this.toolsEnabled = enabled;
@@ -491,21 +503,21 @@ export class BudgetAssistantComponent implements AfterViewInit, AfterViewChecked
     if (!this.context) { this.toolsEnabled = false; return; }
     this.context.apiReadEnabled = enabled;
     try { await this.context.save(); }
-    catch { this.context.apiReadEnabled = false; this.toolsEnabled = false; this.message = 'Não foi possível salvar a permissão de consulta.'; }
+    catch { this.context.apiReadEnabled = false; this.toolsEnabled = false; this.settingsStatus = 'Não foi possível salvar a permissão de consulta.'; }
   }
 
   async saveMemory(): Promise<void> {
-    try { await this.context?.save(); this.message = 'Preferências locais salvas.'; }
-    catch { this.message = 'Não foi possível salvar a memória nesta sessão.'; }
+    try { await this.context?.save(); this.settingsStatus = 'Preferências locais salvas.'; }
+    catch { this.settingsStatus = 'Não foi possível salvar a memória nesta sessão.'; }
   }
 
   async addPreference(): Promise<void> {
     try { await this.context?.add('preference', this.preferenceText); this.preferenceText = ''; }
-    catch { this.message = 'Não foi possível salvar a preferência.'; }
+    catch { this.settingsStatus = 'Não foi possível salvar a preferência.'; }
   }
 
   async removeMemory(id: string): Promise<void> {
-    try { await this.context?.remove(id); } catch { this.message = 'Não foi possível remover a memória.'; }
+    try { await this.context?.remove(id); } catch { this.settingsStatus = 'Não foi possível remover a memória.'; }
   }
 
   async send(text = this.input): Promise<void> {
@@ -1048,7 +1060,7 @@ export class BudgetAssistantComponent implements AfterViewInit, AfterViewChecked
       this.modelInstalled = true;
       this.turns = 0;
       this.page = 'chat';
-      this.message = 'Modelo ativado.';
+      this.settingsStatus = 'Modelo ativado.';
     } catch (error) { this.downloadError = modelDownloadMessage(error); }
     finally { this.downloading = false; this.downloadPhase = ''; }
   }

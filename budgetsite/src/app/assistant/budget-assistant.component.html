@@ -35,6 +35,9 @@
     <button (click)="page = 'settings'; menuOpen = false; loadVoices()">Configurações e memória</button>
   </div>
   <div class="ai-scroll" #conversation>
+    <div class="settings-feedback" role="status" *ngIf="settingsStatus && page !== 'settings'">
+      {{ settingsStatus }} <button type="button" class="icon-button" aria-label="Dispensar aviso" (click)="settingsStatus = ''"><mat-icon>close</mat-icon></button>
+    </div>
     <ng-container *ngIf="page === 'chat'">
       <div class="empty-state" *ngIf="!messages.length">
       <div class="welcome">
@@ -210,10 +213,17 @@
       <button class="back" (click)="page = 'chat'"><mat-icon>arrow_back</mat-icon> Conversa</button>
       <h2>Ativar Budget AI</h2>
       <div class="settings-card">
-        <label for="budget-ai-model">Modelo local</label>
-        <select id="budget-ai-model" [ngModel]="selectedModelId" (ngModelChange)="selectCatalogModel($event)" [disabled]="downloading">
-          <option *ngFor="let item of modelCatalog" [value]="item.id">{{ item.label }}{{ item.id === 'gemma4-e4b' ? ' · recomendado' : '' }}</option>
-        </select>
+        <p>Modelo local</p>
+        <div class="voice-choice" *ngFor="let item of modelCatalog">
+          <button type="button" class="secondary-outline model-choice" [attr.aria-pressed]="selectedModelId === item.id"
+            (click)="selectCatalogModel(item.id)" [disabled]="downloading">
+            <mat-icon>{{ selectedModelId === item.id ? 'radio_button_checked' : 'radio_button_unchecked' }}</mat-icon>
+            {{ item.label }} · {{ formatDownloadBytes(catalogSize(item.id)) }}
+            <small *ngIf="item.id === activeModelId">Ativo</small>
+            <small *ngIf="item.id !== activeModelId && modelStatus(item.id)?.installed">Baixado</small>
+            <small *ngIf="item.id === 'gemma4-e4b'">Recomendado</small>
+          </button>
+        </div>
         <p>Conversa e visão local · {{ formatDownloadBytes(modelBytes) }}</p>
         <p>Licença {{ selectedModel.license }}. Download por Wi-Fi com verificação de integridade. Os outros modelos são preservados.</p>
         <a [href]="catalogSource(selectedModel)" target="_blank" rel="noopener">Consultar modelo e licença</a>
@@ -265,6 +275,7 @@
       </article>
     </ng-container>
     <ng-container *ngIf="page === 'settings'">
+      <p role="status" *ngIf="settingsStatus">{{ settingsStatus }}</p>
       <button class="back" (click)="page = 'chat'"><mat-icon>arrow_back</mat-icon> Conversa</button>
       <h2>Configurações</h2>
       <div class="settings-card">

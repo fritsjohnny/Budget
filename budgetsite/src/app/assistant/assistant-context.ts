@@ -2,6 +2,7 @@ import { Injectable } from '@angular/core';
 import { NavigationEnd, Router } from '@angular/router';
 import { SecureStorage } from '@aparajita/capacitor-secure-storage';
 import { Subject } from 'rxjs';
+import { UserService } from '../services/user/user.service';
 
 export interface ScreenContext {
   route: string;
@@ -26,7 +27,7 @@ export class AssistantContext {
   private adapters = new Map<string, () => Omit<ScreenContext, 'route'>>();
   private key?: string;
 
-  constructor(router: Router) {
+  constructor(router: Router, private user: UserService) {
     this.setRoute(router.url || '');
     router.events?.subscribe(event => {
       if (event instanceof NavigationEnd) {
@@ -65,7 +66,7 @@ export class AssistantContext {
 
   private async storageKey(): Promise<string> {
     // Namespace only. Authorization remains the API's responsibility.
-    const raw = localStorage.getItem('token');
+    const raw = await this.user.getUserTokenAsync();
     const payload = raw?.split('.')[1];
     if (!payload) throw new Error('Sessão indisponível');
     const parsed = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
@@ -79,7 +80,7 @@ export class AssistantContext {
     try {
       const key = await this.storageKey();
       const raw = await SecureStorage.get(key);
-      const value = raw ? JSON.parse(raw as string) as AssistantMemory : undefined;
+      const value = (typeof raw === 'string' ? JSON.parse(raw) : raw) as AssistantMemory | undefined;
       this.key = key;
       if (value && Array.isArray(value.entries)) {
         this.entries = value.entries.filter(e => (e.kind === 'preference' || e.kind === 'category') && typeof e.text === 'string').slice(-100);
@@ -103,7 +104,7 @@ export class AssistantContext {
     if (!owner) return [];
     try {
       const raw = await SecureStorage.get('budget_ai_chat_v1_' + owner);
-      return typeof raw === 'string' ? JSON.parse(raw) : [];
+      return typeof raw === 'string' ? JSON.parse(raw) : Array.isArray(raw) ? raw : [];
     } catch { return []; }
   }
 

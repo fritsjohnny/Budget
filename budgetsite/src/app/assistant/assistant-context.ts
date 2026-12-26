@@ -65,9 +65,7 @@ export class AssistantContext {
 
   private async storageKey(): Promise<string> {
     // Namespace only. Authorization remains the API's responsibility.
-    let token: string | null = null;
-    try { token = await SecureStorage.get('session_token') as string | null; } catch {}
-    const raw = token || localStorage.getItem('token');
+    const raw = localStorage.getItem('token');
     const payload = raw?.split('.')[1];
     if (!payload) throw new Error('Sessão indisponível');
     const parsed = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
@@ -98,6 +96,20 @@ export class AssistantContext {
       const current = await this.storageKey();
       return current === this.key ? current.slice('budget_assistant_memory_v1_'.length) : undefined;
     } catch { return undefined; }
+  }
+
+  async readChat(): Promise<unknown> {
+    const owner = await this.ownerId();
+    if (!owner) return [];
+    try {
+      const raw = await SecureStorage.get('budget_ai_chat_v1_' + owner);
+      return typeof raw === 'string' ? JSON.parse(raw) : [];
+    } catch { return []; }
+  }
+
+  async writeChat(messages: unknown, expectedOwner: string | undefined): Promise<void> {
+    const owner = await this.ownerId();
+    if (owner && owner === expectedOwner) await SecureStorage.set('budget_ai_chat_v1_' + owner, JSON.stringify(messages));
   }
 
   async save(): Promise<void> {

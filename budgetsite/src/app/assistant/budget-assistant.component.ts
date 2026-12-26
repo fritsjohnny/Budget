@@ -3,6 +3,7 @@ import { NavigationStart, Router } from '@angular/router';
 import { Subscription } from 'rxjs';
 import { BudgetAssistantService, PurchaseReview } from './purchase-review';
 import { LocalVoice, LocalVoiceInfo, offlinePortugueseVoices, SpeechSession } from './local-voice';
+import { NeuralVoice } from './neural-voice';
 import { AssistantAction, LocalModel, parseAction } from './local-model';
 import { agentPrompt } from './agent-prompt';
 import { AssistantTools, technicalReport, ToolEvidence, makeToolEvidence } from './assistant-tools';
@@ -53,8 +54,13 @@ export class BudgetAssistantComponent implements AfterViewInit, AfterViewChecked
   }
   cancellingDownload = false;
   downloadError = '';
-  messages: { role: 'user' | 'assistant'; text: string }[] = [];
+  messages: { id: string; role: 'user' | 'assistant'; text: string; at: string; durationMs?: number }[] = [];
+  private turnStarted?: number;
+  private messageSequence = 0;
+  private chatWrites: Promise<void> = Promise.resolve();
   readingText?: string;
+  localDay(at: string): string { return new Date(at).toLocaleDateString('pt-BR'); }
+  responseSeconds(ms: number): string { return (ms / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' s'; }
   private currentMessage = 'Como posso ajudar?';
   get message(): string { return this.currentMessage; }
   set message(text: string) {
@@ -62,7 +68,14 @@ export class BudgetAssistantComponent implements AfterViewInit, AfterViewChecked
     if (text) this.addMessage('assistant', text);
   }
   private addMessage(role: 'user' | 'assistant', text: string): void {
-    this.messages = [...this.messages, { role, text }].slice(-50);
+    const at = new Date().toISOString();
+    const durationMs = role === 'assistant' && this.turnStarted != null ? Math.max(0, performance.now() - this.turnStarted) : undefined;
+    this.messages = [...this.messages, { id: at + '-' + (++this.messageSequence), role, text, at, durationMs }].slice(-50);
+    if (this.contextReady && this.context) {
+      const snapshot = this.messages.slice();
+      const owner = this.context.ownerId();
+      this.chatWrites = this.chatWrites.then(async () => this.context!.writeChat(snapshot, await owner)).catch(() => {});
+    }
     this.scrollPending = true;
   }
   ngAfterViewChecked(): void {
@@ -112,6 +125,45 @@ export class BudgetAssistantComponent implements AfterViewInit, AfterViewChecked
   voiceSettingsLoading = false;
   voiceSettingsLoaded = false;
   private speechListener?: PluginListenerHandle;
+  private neuralListener?: PluginListenerHandle;
+  neuralInstalled = false;
+  neuralEnabled = false;
+  neuralBusy = false;
+  neuralConsent = false;
+  async loadNeuralStatus(): Promise<void> {
+    if (!this.native) return;
+    try {
+      const status = await NeuralVoice.status();
+      this.neuralInstalled = status.installed;
+      this.neuralEnabled = status.installed && localStorage.getItem('budget_ai_neural_voice') === 'true';
+    } catch { this.neuralInstalled = false; this.neuralEnabled = false; }
+  }
+  async installNeural(): Promise<void> {
+    if (!this.neuralConsent || this.neuralBusy) return;
+    this.neuralBusy = true;
+    try {
+      await NeuralVoice.install({ consent: true });
+      await this.loadNeuralStatus();
+      this.voiceSettingsLoaded = false;
+    } catch { this.voiceSettingsMessage = 'Não foi possível instalar a voz neural.'; }
+    finally { this.neuralBusy = false; this.neuralConsent = false; }
+  }
+  async cancelNeural(): Promise<void> {
+    try { await NeuralVoice.cancelInstall(); } catch { this.voiceSettingsMessage = 'Não foi possível cancelar o download.'; }
+  }
+  async useNeural(enabled: boolean): Promise<void> {
+    if (this.speech.current) await this.stopSpeech();
+    this.neuralEnabled = enabled && this.neuralInstalled;
+    localStorage.setItem('budget_ai_neural_voice', String(this.neuralEnabled));
+    await this.loadVoices();
+  }
+  async removeNeural(): Promise<void> {
+    if (!window.confirm('Remover o pacote de voz neural deste aparelho?')) return;
+    try {
+      await this.stopSpeech(); await NeuralVoice.remove({ confirm: true });
+      this.neuralInstalled = false; await this.useNeural(false);
+    } catch { this.voiceSettingsMessage = 'Não foi possível remover o pacote.'; }
+  }
   private speechSequence = 0;
   input = '';
   review = new PurchaseReview();
@@ -168,6 +220,10 @@ export class BudgetAssistantComponent implements AfterViewInit, AfterViewChecked
     @Optional() public context?: AssistantContext) {
     void LocalVoice.available().then(result => this.voice = result.available).catch(() => {});
     if (this.native) {
+      void NeuralVoice.addListener('speechState', event => this.speech.event(event)).then(handle => {
+        if (this.destroyed) void handle.remove(); else this.neuralListener = handle;
+      }).catch(() => {});
+      void this.loadNeuralStatus();
       void LocalVoice.addListener('speechState', event => {
         this.speech.event(event);
         if (event.state === 'error') this.voiceSettingsMessage = 'Não foi possível reproduzir a voz local.';
@@ -198,6 +254,10 @@ export class BudgetAssistantComponent implements AfterViewInit, AfterViewChecked
     if (this.context) {
       this.contextLoading = this.context.load();
       void this.contextLoading.then(async () => {
+        const saved = await this.context?.readChat();
+        if (Array.isArray(saved) && !this.messages.length) this.messages = saved.filter(m => m && typeof m.id === 'string' &&
+          typeof m.text === 'string' && typeof m.at === 'string' && Number.isFinite(Date.parse(m.at)) &&
+          (m.role === 'user' || m.role === 'assistant')).slice(-50);
         this.contextReady = true;
         this.toolsEnabled = this.context?.apiReadEnabled === true;
         if (this.context?.insightsEnabled) {
@@ -213,6 +273,9 @@ export class BudgetAssistantComponent implements AfterViewInit, AfterViewChecked
     if (this.native) {
       this.routeListener = this.router.events?.subscribe(event => {
         if (event instanceof NavigationStart && /^\/?login(?:[?#/]|$)/.test(event.url)) {
+          this.messages = [];
+          this.toolsEnabled = false;
+          this.open = false;
           void ScheduledLocalInsights.configure(false).catch(() => {});
           this.requestModelReset();
         }
@@ -336,6 +399,18 @@ export class BudgetAssistantComponent implements AfterViewInit, AfterViewChecked
   async toggle(): Promise<void> {
     this.open = !this.open;
     if (this.open) {
+      if (this.contextLoading) await this.contextLoading;
+      if (this.context && !await this.context.ownerId()) {
+        this.messages = [];
+        this.toolsEnabled = false;
+        this.contextLoading = this.context.load();
+        await this.contextLoading;
+        this.toolsEnabled = this.context.apiReadEnabled;
+        const saved = await this.context.readChat();
+        if (Array.isArray(saved)) this.messages = saved.filter(m => m && typeof m.id === 'string' &&
+          typeof m.text === 'string' && typeof m.at === 'string' && Number.isFinite(Date.parse(m.at)) &&
+          (m.role === 'user' || m.role === 'assistant')).slice(-50);
+      }
       this.page = 'chat'; this.scrollPending = true;
       this.insightsEnabled = this.context?.insightsEnabled === true;
       if (this.insightsEnabled && Date.now() - this.lastInsightAt > 900000) void this.refreshInsights();
@@ -405,6 +480,12 @@ export class BudgetAssistantComponent implements AfterViewInit, AfterViewChecked
   }
 
   async updateApiConsent(enabled: boolean): Promise<void> {
+    if (this.contextLoading) await this.contextLoading;
+    if (!await this.context?.ownerId()) {
+      this.toolsEnabled = false;
+      this.message = 'Entre novamente para salvar a permissão de consultas.';
+      return;
+    }
     this.toolsEnabled = enabled;
     if (!enabled) this.advancedEnabled = false;
     if (!this.context) { this.toolsEnabled = false; return; }
@@ -431,6 +512,7 @@ export class BudgetAssistantComponent implements AfterViewInit, AfterViewChecked
     this.input = '';
     if (this.busy || !text.trim()) return;
     this.page = 'chat';
+    this.turnStarted = performance.now();
     this.addMessage('user', text.trim());
     if (this.review.state === 'review' && /^(confirmo|confirmar|confirmado)$/i.test(text.trim())) {
       this.confirm();
@@ -560,7 +642,7 @@ export class BudgetAssistantComponent implements AfterViewInit, AfterViewChecked
     } catch {
       this.message = 'Não foi possível interpretar o pedido localmente. Use a revisão manual ou tente novamente.';
     } finally {
-      this.busy = false; this.finishInference();
+      this.busy = false; this.turnStarted = undefined; this.finishInference();
     }
   }
 
@@ -1067,6 +1149,13 @@ export class BudgetAssistantComponent implements AfterViewInit, AfterViewChecked
   }
 
   async loadVoices(): Promise<void> {
+    if (this.neuralEnabled && this.neuralInstalled) {
+      const result = await NeuralVoice.listVoices();
+      this.selectedVoice = result.selectedVoice;
+      this.voiceOptions = result.voices.map(v => ({ name: v.name, language: 'pt-BR', installed: true, networkRequired: false }));
+      this.voiceSettingsLoaded = true;
+      return;
+    }
     if (this.voiceSettingsLoading) return;
     this.voiceSettingsLoading = true;
     this.voiceSettingsMessage = '';
@@ -1087,7 +1176,8 @@ export class BudgetAssistantComponent implements AfterViewInit, AfterViewChecked
     const previous = this.selectedVoice;
     this.voiceSettingsLoading = true;
     try {
-      await LocalVoice.setVoice({ name });
+      if (this.neuralEnabled && this.neuralInstalled) await NeuralVoice.setVoice({ name });
+      else await LocalVoice.setVoice({ name });
       this.selectedVoice = name;
       this.voiceSettingsMessage = 'Voz selecionada.';
     } catch {
@@ -1101,7 +1191,10 @@ export class BudgetAssistantComponent implements AfterViewInit, AfterViewChecked
     if (this.speech.current) await this.stopSpeech();
     const id = 'budget-ai-' + (++this.speechSequence);
     this.speech.begin(id);
-    try { await LocalVoice.speak({ text, utteranceId: id }); }
+    try {
+      if (this.neuralEnabled && this.neuralInstalled) await NeuralVoice.speak({ text, utteranceId: id });
+      else await LocalVoice.speak({ text, utteranceId: id });
+    }
     catch {
       this.speech.finish(id);
       this.voiceSettingsMessage = 'Síntese local indisponível.';
@@ -1111,12 +1204,16 @@ export class BudgetAssistantComponent implements AfterViewInit, AfterViewChecked
   async stopSpeech(): Promise<void> {
     const id = this.speech.current;
     if (!id) return;
-    try { await LocalVoice.stopSpeech(); }
+    try { await Promise.all([LocalVoice.stopSpeech(), NeuralVoice.stopSpeech().catch(() => {})]); }
     catch { this.voiceSettingsMessage = 'Não foi possível parar a leitura.'; return; }
     this.speech.finish(id);
   }
 
   previewVoice(): void { void this.readLocally('Olá! Esta é a voz do Budget AI. Como posso ajudar?'); }
+  async previewOption(name: string): Promise<void> {
+    await this.selectVoice(name);
+    if (this.selectedVoice === name) this.previewVoice();
+  }
 
   toggleSpeech(): void {
     if (this.speech.current) void this.stopSpeech();
@@ -1151,6 +1248,7 @@ export class BudgetAssistantComponent implements AfterViewInit, AfterViewChecked
     if (this.insightTimer) clearInterval(this.insightTimer);
     if (this.appStateListener) void this.appStateListener.remove();
     if (this.speechListener) void this.speechListener.remove();
+    if (this.neuralListener) void this.neuralListener.remove();
     this.routeListener?.unsubscribe();
     window.removeEventListener('resize', this.resize);
     document.removeEventListener('visibilitychange', this.visibilityChanged);

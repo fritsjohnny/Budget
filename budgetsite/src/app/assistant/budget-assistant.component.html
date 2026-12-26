@@ -54,8 +54,11 @@
         <button (click)="page = 'attachments'"><mat-icon>image</mat-icon> Analisar imagem</button>
       </div>
       </div>
-      <ng-container *ngFor="let item of messages">
-        <div class="bubble" [class.user]="item.role === 'user'">{{ item.text }}</div>
+      <ng-container *ngFor="let item of messages; let i = index">
+        <p class="chat-day" *ngIf="i === 0 || localDay(item.at) !== localDay(messages[i - 1].at)">{{ localDay(item.at) }}</p>
+        <div class="bubble" [class.user]="item.role === 'user'">{{ item.text }}
+          <small class="message-meta">{{ item.at | date:'HH:mm' }}<ng-container *ngIf="item.durationMs != null"> · Resposta em {{ responseSeconds(item.durationMs) }}</ng-container></small>
+        </div>
         <button *ngIf="native && item.role === 'assistant'" type="button" class="text-action" (click)="toggleMessageSpeech(item.text)"
           [attr.aria-label]="speech.current && readingText === item.text ? 'Parar leitura' : 'Ouvir resposta'">
           <mat-icon>{{ speech.current && readingText === item.text ? 'stop' : 'volume_up' }}</mat-icon>
@@ -201,7 +204,7 @@
       <button class="back" (click)="page = 'chat'"><mat-icon>arrow_back</mat-icon> Conversa</button>
       <h2>Histórico da sessão</h2>
       <p *ngIf="!messages.length">Ainda não há mensagens.</p>
-      <div class="bubble" *ngFor="let item of messages" [class.user]="item.role === 'user'">{{ item.text }}</div>
+      <div class="bubble" *ngFor="let item of messages" [class.user]="item.role === 'user'">{{ item.text }}<small class="message-meta">{{ item.at | date:'dd/MM/yyyy HH:mm' }} <ng-container *ngIf="item.durationMs != null">· Resposta em {{ responseSeconds(item.durationMs) }}</ng-container></small></div>
     </ng-container>
     <ng-container *ngIf="page === 'setup'">
       <button class="back" (click)="page = 'chat'"><mat-icon>arrow_back</mat-icon> Conversa</button>
@@ -273,15 +276,29 @@
       </div>
       <div class="settings-card">
         <strong>Voz do Budget AI</strong>
+        <p>Voz neural Supertonic 3 · português · execução local. A pronúncia brasileira depende de validação no aparelho.</p>
+        <ng-container *ngIf="native && !neuralInstalled">
+          <label><input type="checkbox" [(ngModel)]="neuralConsent"> Aceito baixar o pacote e a licença OpenRAIL-M</label>
+          <a href="https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Ler licença</a>
+          <button type="button" class="secondary-outline" *ngIf="!neuralBusy" [disabled]="!neuralConsent" (click)="installNeural()">Instalar voz neural (~400 MB)</button>
+          <button type="button" class="secondary-outline" *ngIf="neuralBusy" (click)="cancelNeural()">Cancelar download</button>
+        </ng-container>
+        <ng-container *ngIf="neuralInstalled">
+          <label><input type="checkbox" [ngModel]="neuralEnabled" (ngModelChange)="useNeural($event)"> Usar voz neural</label>
+          <button type="button" class="secondary-outline" (click)="removeNeural()">Remover pacote neural</button>
+        </ng-container>
         <p>Vozes em português disponíveis neste aparelho, sem conexão.</p>
         <button type="button" class="secondary-outline" *ngIf="!voiceSettingsLoaded" (click)="loadVoices()" [disabled]="voiceSettingsLoading">Consultar vozes</button>
         <ng-container *ngIf="voiceSettingsLoaded">
-          <label for="budget-ai-voice">Voz para leitura</label>
-          <select id="budget-ai-voice" [ngModel]="selectedVoice" (ngModelChange)="selectVoice($event)" [disabled]="!voiceOptions.length || voiceSettingsLoading">
-            <option *ngIf="!selectedVoice && voiceOptions.length" value="" disabled>Selecione uma voz</option>
-            <option *ngIf="!voiceOptions.length" value="">Nenhuma voz offline disponível</option>
-            <option *ngFor="let option of voiceOptions" [value]="option.name">{{ option.name }} · {{ option.language }}{{ option.quality != null ? ' · qualidade ' + option.quality : '' }}</option>
-          </select>
+          <p *ngIf="!voiceOptions.length">Nenhuma voz offline disponível.</p>
+          <div class="voice-choice" *ngFor="let option of voiceOptions; let i = index">
+            <button type="button" class="secondary-outline" [attr.aria-pressed]="selectedVoice === option.name"
+              (click)="selectVoice(option.name)" [disabled]="voiceSettingsLoading">
+              <mat-icon>{{ selectedVoice === option.name ? 'radio_button_checked' : 'radio_button_unchecked' }}</mat-icon> Voz {{ i + 1 }} · Português (Brasil)
+            </button>
+            <button type="button" class="secondary-outline" aria-label="Prévia da voz" [disabled]="voiceSettingsLoading || !!speech.current"
+              (click)="previewOption(option.name)"><mat-icon>play_arrow</mat-icon></button>
+          </div>
           <div class="voice-actions">
             <button type="button" class="secondary-outline" (click)="previewVoice()" [disabled]="!selectedVoice || !!speech.current"><mat-icon>volume_up</mat-icon> Prévia</button>
             <button type="button" class="secondary-outline" (click)="stopSpeech()" [disabled]="!speech.current"><mat-icon>stop</mat-icon> Parar</button>

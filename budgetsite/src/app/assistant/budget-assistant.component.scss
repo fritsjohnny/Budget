@@ -245,3 +245,7 @@ input[type=checkbox] { accent-color: #385cdb; }
   gap: 8px;
   margin-top: 10px;
 }
+.message-meta { display: block; text-align: right; opacity: .75; font-size: .7rem; margin-top: .3rem; }
+.chat-day { text-align: center; font-size: .75rem; opacity: .7; margin: .8rem 0; }
+.voice-choice { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; margin: .3rem 0; }
+.voice-choice [aria-pressed='true'] { outline: 2px solid #657cff; }

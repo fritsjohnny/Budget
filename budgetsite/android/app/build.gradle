@@ -100,6 +100,8 @@ repositories {
 }
 
 dependencies {
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.22.0'
+    implementation 'com.fasterxml.jackson.core:jackson-databind:2.17.2'
     implementation 'com.google.mlkit:text-recognition:16.0.1'
     implementation 'com.google.mlkit:barcode-scanning:17.3.0'
     implementation 'com.google.ai.edge.litertlm:litertlm-android:0.18.0'

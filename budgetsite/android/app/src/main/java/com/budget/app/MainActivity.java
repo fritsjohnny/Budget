@@ -19,6 +19,7 @@ public class MainActivity extends BridgeActivity {
   protected void onCreate(Bundle savedInstanceState) {
     registerPlugin(SafeAreaPlugin.class);
     registerPlugin(BudgetLocalVoicePlugin.class);
+    registerPlugin(BudgetNeuralVoicePlugin.class);
     registerPlugin(BudgetLocalModelPlugin.class);
     registerPlugin(BudgetImagePlugin.class);
     registerPlugin(BudgetScheduledInsightsPlugin.class);

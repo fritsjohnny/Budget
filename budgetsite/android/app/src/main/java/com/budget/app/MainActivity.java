@@ -17,11 +17,15 @@ public class MainActivity extends BridgeActivity {
 
   @Override
   protected void onCreate(Bundle savedInstanceState) {
+    registerPlugin(SafeAreaPlugin.class);
+    registerPlugin(BudgetLocalVoicePlugin.class);
+    registerPlugin(BudgetLocalModelPlugin.class);
+    registerPlugin(BudgetImagePlugin.class);
+    registerPlugin(BudgetScheduledInsightsPlugin.class);
     super.onCreate(savedInstanceState);
 
     WindowCompat.setDecorFitsSystemWindows(getWindow(), true);
 
-    registerPlugin(SafeAreaPlugin.class);
     NotificationReaderService.storePendingNotification(this, getIntent());
     dispatchPendingNotificationIntent(getIntent());
   }

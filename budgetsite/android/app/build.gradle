@@ -1,4 +1,5 @@
 apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.android'
 
 def appVersion = new groovy.json.JsonSlurper().parse(file('../../src/assets/app-version.json'))
 if (!(appVersion.versionName ==~ /\d+\.\d+\.\d+/) || !(appVersion.versionCode instanceof Integer) || appVersion.versionCode < 1 || appVersion.versionCode > 2100000000) {
@@ -6,9 +7,24 @@ if (!(appVersion.versionName ==~ /\d+\.\d+\.\d+/) || !(appVersion.versionCode in
 }
 
 android {
+    ndkVersion "28.2.13676358"
+    externalNativeBuild {
+        cmake {
+            path file('src/main/cpp/CMakeLists.txt')
+            version '3.22.1'
+        }
+    }
+    kotlinOptions {
+        jvmTarget = '21'
+    }
     namespace "com.budget.app"
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
+        externalNativeBuild {
+            cmake {
+                arguments "-DBUDGET_LLAMA_SOURCE=${file("$buildDir/llama-source").absolutePath.replace('\\', '/')}"
+            }
+        }
         applicationId "com.budget.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
@@ -29,6 +45,44 @@ android {
     }
 }
 
+// The source archive is pinned and verified before extraction. Model files are never fetched here.
+def llamaRevision = '525dba5653262812d0a607e9ef1d81a9c74a2fee'
+def llamaSha256 = '6bd719b79ba910a4ba43f2fcc279c03d7810980c74a645f971a73b5c903304a6'
+def llamaSource = file("$buildDir/llama-source")
+def llamaArchive = file("$buildDir/llama-source.tar.gz")
+def prepareLlama = tasks.register('prepareBudgetLlamaSource') {
+    outputs.dir(llamaSource)
+    doLast {
+        def marker = new File(llamaSource, '.budget-revision')
+        if (marker.exists() && marker.text.trim() == llamaRevision) return
+        llamaArchive.parentFile.mkdirs()
+        def connection = new URL("https://codeload.github.com/ggml-org/llama.cpp/tar.gz/$llamaRevision").openConnection()
+        connection.connectTimeout = 30000
+        connection.readTimeout = 120000
+        connection.inputStream.withCloseable { input -> llamaArchive.withOutputStream { output -> output << input } }
+        def digest = java.security.MessageDigest.getInstance('SHA-256')
+        llamaArchive.withInputStream { input ->
+            byte[] buffer = new byte[1024 * 1024]
+            int count
+            while ((count = input.read(buffer)) != -1) digest.update(buffer, 0, count)
+        }
+        if (digest.digest().encodeHex().toString() != llamaSha256) throw new GradleException('Checksum do llama.cpp inválido.')
+        delete llamaSource
+        copy {
+            from tarTree(resources.gzip(llamaArchive))
+            into llamaSource
+            includeEmptyDirs = false
+            eachFile { details -> details.path = details.path.substring(details.path.indexOf('/') + 1) }
+        }
+        marker.text = llamaRevision
+    }
+}
+tasks.configureEach {
+    if (name.startsWith('configureCMake') || name.startsWith('buildCMake') || name.startsWith('externalNativeBuild')) {
+        dependsOn prepareLlama
+    }
+}
+
 tasks.register('validateWebAppVersion') {
     doLast {
         def webVersionFile = file('src/main/assets/public/assets/app-version.json')
@@ -46,6 +100,9 @@ repositories {
 }
 
 dependencies {
+    implementation 'com.google.mlkit:text-recognition:16.0.1'
+    implementation 'com.google.mlkit:barcode-scanning:17.3.0'
+    implementation 'com.google.ai.edge.litertlm:litertlm-android:0.18.0'
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
@@ -69,3 +126,10 @@ try {
 } catch(Exception ignored) {
     logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
 }
+
+android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/budgetModelAssets'))
+def copyBudgetModelCatalog = tasks.register('copyBudgetModelCatalog', Copy) {
+    from file('../../src/assets/budget-model-catalog.json')
+    into layout.buildDirectory.dir('generated/budgetModelAssets')
+}
+tasks.named('preBuild').configure { dependsOn(copyBudgetModelCatalog) }

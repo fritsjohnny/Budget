@@ -298,7 +298,7 @@ describe('AccountPostings saldo líquido na edição', () => {
   }
 
   it('lê o saldo persistido na edição e só recalcula após interação', async () => {
-    const posting = createPosting({ editing: true, totalBalance: 2032.44 });
+    const posting = createPosting({ editing: true, totalBalance: 2032.44, accountsList: [{ id: 1, name: 'Conta' }] as any });
 
     const component = new AccountPostingsDialog(
       {} as MatDialog,

@@ -51,11 +51,15 @@ describe('YieldService - múltiplas aplicações', () => {
     );
   }
 
+  function mockRate(target: YieldService, ratePercent: number): void {
+    spyOn(target, 'getCdiDiarioResult').and.resolveTo({
+      ratePercent, rateDate: new Date('2026-08-04T00:00:00'), fallback: false
+    });
+  }
+
   beforeEach(() => {
     service = createService();
-
-    spyOn<any>(service, 'getCdiDiarioPercent')
-      .and.resolveTo(0.052443);
+    mockRate(service, 0.052443);
   });
 
   it('calcula a aplicação recente com os valores esperados pelo banco', async () => {
@@ -99,7 +103,7 @@ describe('YieldService - múltiplas aplicações', () => {
       applicationService,
       {} as AccountYieldRangeService
     );
-    spyOn(picPayService, 'getCdiDiarioPercent').and.resolveTo(0.05);
+    mockRate(picPayService, 0);
 
     const result = await picPayService.suggestYield1({
       ...account,
@@ -197,7 +201,7 @@ describe('YieldService - múltiplas aplicações', () => {
       {} as AccountYieldRangeService
     );
 
-    spyOn<any>(nubankService, 'getCdiDiarioPercent').and.resolveTo(0);
+    mockRate(nubankService, 0);
 
     const result = await nubankService.suggestYield1(
       {
@@ -264,7 +268,7 @@ describe('YieldService - múltiplas aplicações', () => {
       rangesService
     );
 
-    spyOn(mercadoPagoService, 'getCdiDiarioPercentStrict').and.resolveTo(0.052);
+    mockRate(mercadoPagoService, 0.052);
 
     const result = await mercadoPagoService.suggestYield3(
       {
@@ -393,6 +397,9 @@ describe('YieldService - múltiplas aplicações', () => {
 
     const cdiFallbackSpy = spyOn(mercadoPagoService, 'getCdiDiarioPercent').and.resolveTo(0.05);
     const cdiStrictSpy = spyOn(mercadoPagoService, 'getCdiDiarioPercentStrict').and.resolveTo(null);
+    spyOn(mercadoPagoService, 'getSavedDiRate').and.resolveTo({
+      ratePercent: 0.05, rateDate: new Date('2026-08-07T00:00:00')
+    });
 
     const result = await mercadoPagoService.suggestYield3(
       {
@@ -408,7 +415,7 @@ describe('YieldService - múltiplas aplicações', () => {
     );
 
     expect(cdiFallbackSpy).toHaveBeenCalled();
-    expect(cdiStrictSpy).not.toHaveBeenCalled();
+    expect(cdiStrictSpy).toHaveBeenCalled();
     expect(result.grossYield).toBe(5.05);
     expect(result.grossYield).toBeGreaterThan(0);
   });
@@ -428,7 +435,10 @@ describe('YieldService - múltiplas aplicações', () => {
     );
 
     const cdiFallbackSpy = spyOn(mercadoPagoService, 'getCdiDiarioPercent').and.resolveTo(0.05);
-    const cdiStrictSpy = spyOn(mercadoPagoService, 'getCdiDiarioPercentStrict').and.resolveTo(0.05);
+    const cdiStrictSpy = spyOn(mercadoPagoService, 'getCdiDiarioPercentStrict').and.resolveTo(null);
+    spyOn(mercadoPagoService, 'getSavedDiRate').and.resolveTo({
+      ratePercent: 0.05, rateDate: new Date('2026-08-07T00:00:00')
+    });
 
     const result = await mercadoPagoService.suggestYield3(
       {
@@ -444,7 +454,7 @@ describe('YieldService - múltiplas aplicações', () => {
     );
 
     expect(cdiFallbackSpy).toHaveBeenCalled();
-    expect(cdiStrictSpy).not.toHaveBeenCalled();
+    expect(cdiStrictSpy).toHaveBeenCalled();
     expect(result.grossYield).toBe(5.05);
     expect(result.netYield).toBe(3.92);
   });
@@ -463,7 +473,7 @@ describe('YieldService - múltiplas aplicações', () => {
       rangesService
     );
 
-    spyOn(serviceWithoutApplications, 'getCdiDiarioPercent').and.resolveTo(0.05);
+    mockRate(serviceWithoutApplications, 0.05);
 
     const accountWithoutApplications = {
       ...account,

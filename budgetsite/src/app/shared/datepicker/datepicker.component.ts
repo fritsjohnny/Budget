@@ -120,7 +120,9 @@ export class DatepickerComponent implements OnInit, OnChanges {
       localDate = localStorage.getItem('reportFinalDate');
     }
 
-    if (localDate) {
+    if (this.reference && /^\d{6}$/.test(this.reference) && moment(this.reference, 'YYYYMM', true).isValid()) {
+      this.date.setValue(moment(this.reference, 'YYYYMM', true));
+    } else if (localDate) {
       this.date.setValue(moment(localDate));
     }
 

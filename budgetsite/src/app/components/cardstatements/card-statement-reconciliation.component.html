@@ -145,8 +145,16 @@
             </small>
           </ng-container>
           <small class="recurrence-hint" *ngIf="row.status === 'divergence' && row.posting && (row.posting.parcels || 1) > 1">Para aplicar uma correção às parcelas seguintes, use “Repetir edição nos próximos meses” no editor.</small>
+          <button mat-stroked-button type="button" *ngIf="canReviewWithAi(row)" [disabled]="aiReviewBusy || !!statusMessage"
+            (click)="previewAiReview(row)">Revisar associação com Budget AI</button>
+          <div *ngIf="aiReview?.row === row" role="status">
+            <p>Confirme a associação com {{ aiReview?.preview?.state?.postingDescription }} · {{ aiReview?.preview?.state?.postingAmount | currency:'BRL' }}.</p>
+            <button mat-stroked-button type="button" [disabled]="aiReviewBusy" (click)="confirmAiReview()">Confirmar associação</button>
+            <button mat-button type="button" (click)="aiReview = undefined">Cancelar</button>
+          </div>
         </article>
       </section>
+      <p role="status" *ngIf="aiReviewMessage">{{ aiReviewMessage }}</p>
 
       <ng-template #emptyFilter>
         <div class="empty-filter">

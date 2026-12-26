@@ -1,0 +1,12 @@
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const html = fs.readFileSync(path.join(__dirname, '../src/app/assistant/budget-assistant.component.html'), 'utf8');
+const chat = html.slice(html.indexOf("page === 'chat'"), html.indexOf("page === 'alerts'"));
+const alerts = html.slice(html.indexOf("page === 'alerts'"), html.indexOf("page === 'history'"));
+assert(!chat.includes('Seus alertas locais'));
+assert(!chat.includes('cachedInsightSummary'));
+assert(alerts.includes('Seus alertas locais'));
+assert(html.includes("page = 'alerts'"));
+assert(chat.includes("item.role === 'assistant'"));
+console.log('Layout do chat e acesso aos alertas verificados.');

@@ -114,6 +114,7 @@ import { BottomTabsComponent } from './shared/bottom-tabs/bottom-tabs.component'
 import { RouteReuseStrategy } from '@angular/router';
 import { CustomReuseStrategy } from './core/strategies/custom-reuse-strategy';
 import { CardsNotificationsComponent } from './components/cardsnotifications/cardsnotifications.component';
+import { BudgetAssistantComponent } from './assistant/budget-assistant.component';
 import { FontAwesomeModule } from '@fortawesome/angular-fontawesome';
 import { DragReadyFeedbackDirective } from './directives/drag-ready-feedback.directive';
 import { YieldsComponent } from './components/yields/yields.component';
@@ -206,6 +207,7 @@ registerLocaleData(localePt);
     ConfirmDialogComponent,
     BottomTabsComponent,
     CardsNotificationsComponent,
+    BudgetAssistantComponent,
     DragReadyFeedbackDirective,
     YieldsComponent,
     ExpensesByCategoryReportComponent,

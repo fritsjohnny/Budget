@@ -1,4 +1,5 @@
-import { ChangeDetectorRef, Component, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, OnInit, OnDestroy, Optional } from '@angular/core';
+import { AssistantContext } from 'src/app/assistant/assistant-context';
 import { MatDialog } from '@angular/material/dialog';
 import { Accounts } from 'src/app/models/accounts.model';
 import { AccountService } from 'src/app/services/account/account.service';
@@ -15,7 +16,8 @@ import { delay, retryWhen, take, tap } from 'rxjs';
   templateUrl: './account.component.html',
   styleUrls: ['./account.component.scss'],
 })
-export class AccountComponent implements OnInit {
+export class AccountComponent implements OnInit, OnDestroy {
+  private removeContext?: () => void;
   accounts?: Accounts[];
   accountsVisible?: Accounts[];
   accountId?: number;
@@ -47,14 +49,20 @@ export class AccountComponent implements OnInit {
     private accountYieldRangeService: AccountYieldRangeService,
     private cd: ChangeDetectorRef,
     public dialog: MatDialog,
-    private messenger: Messenger
+    private messenger: Messenger,
+    @Optional() private assistantContext?: AssistantContext
   ) {
     this.accountId = Number(localStorage.getItem('accountId'));
   }
 
   ngOnInit(): void {
+    this.removeContext = this.assistantContext?.register('accounts', () => ({
+      component: 'Account', selection: { accountId: this.accountId, reference: this.reference }
+    }));
     this.refresh();
   }
+
+  ngOnDestroy(): void { this.removeContext?.(); }
 
   ngAfterViewInit(): void {
     this.cd.detectChanges();

@@ -22,6 +22,8 @@ import { prepareApiDates } from 'src/app/utils/api-date.util';
 import { forkJoin } from 'rxjs';
 import { hasPossibleNotificationPosting, reconcileNotificationPostings, resolveNotificationCard } from './notification-reconciliation';
 import { getC6NotePurchaseDate, normalizeC6Merchant, parseC6Purchase, parseC6PurchaseDate } from './c6-purchase';
+import { AssistantCardBridge, BudgetAssistantService } from 'src/app/assistant/purchase-review';
+import { AssistantContext } from 'src/app/assistant/assistant-context';
 
 interface CardNotification extends CardsPostings {
   sourceAppPackageName?: string;
@@ -96,6 +98,9 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
   private reloadingNotifications = false;
   private readonly notificationReader = NotificationReader;
   private initialized = false;
+  private assistantBridge?: AssistantCardBridge;
+  private removeContext?: () => void;
+  private assistantEligibleKeys = new Set<string>();
   validatingInvoiceClosing = false;
 
   constructor(
@@ -103,10 +108,15 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
     private cardPostingsService: CardPostingsService,
     private messenger: Messenger,
     private invoiceClosingService: CardsInvoiceClosingService,
-    @Optional() private cardStatementsService?: CardStatementsService
+    @Optional() private cardStatementsService?: CardStatementsService,
+    @Optional() private assistant?: BudgetAssistantService,
+    @Optional() private assistantContext?: AssistantContext
   ) { }
 
   async ngOnInit(): Promise<void> {
+    this.removeContext = this.assistantContext?.register('card-notifications', () => ({
+      component: 'CardsNotifications', selection: { cardId: this.cardId, reference: this.reference }
+    }));
     this.pendingNotificationRequested = !!localStorage.getItem('pendingCardNotificationOpen');
     window.addEventListener('card-notification-route-ready', this.handlePendingNotificationRouteReady);
 
@@ -133,6 +143,32 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
 
     this.initialized = true;
     await this.reconcileNotificationsWithCardPostings();
+    if (this.assistant) {
+      this.assistantBridge = {
+        refresh: async () => {
+          await this.loadNotificationPhysicalCards(this.notifications);
+          const postings = await this.readReconciliationPostings(this.notifications);
+          this.assistantEligibleKeys = new Set(this.notifications.filter(n =>
+            !!this.notificationCard(n)?.id && !this.isProcessedNotification(n) &&
+            !this.isDismissedNotification(n) &&
+            !hasPossibleNotificationPosting(n, postings, this.cardsList ?? [], this.physicalCards) &&
+            ![...this.reconciledPostings.values()].some(p => this.getNotificationKey(p) === this.getNotificationKey(n))
+          ).map(n => this.getNotificationKey(n)));
+        },
+        snapshot: () => ({
+          purchases: this.notifications.filter(n => this.assistantEligibleKeys.has(this.getNotificationKey(n))).map(n => ({
+            key: this.getNotificationKey(n), description: n.description, amount: n.amount,
+            date: n.date, cardId: this.notificationCard(n)?.id, cardName: this.notificationCard(n)?.name,
+            categoryId: n.categoryId
+          })),
+          categories: (this.categoriesList ?? []).filter(c => !!c.id).map(c => ({ id: c.id!, name: c.name }))
+        }),
+        open: (key, categoryId, done) => {
+          void this.openAssistantPurchase(key, categoryId, done);
+        }
+      };
+      this.assistant.register(this.assistantBridge);
+    }
     if (this.pendingNotificationRequested) {
       await this.tryOpenPendingNotification();
     }
@@ -585,7 +621,28 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
     return this.notifications.filter(item => this.notificationCard(item)?.id === this.cardId);
   }
 
-  convertToCardPosting(notification: CardNotification, fromPendingNotification = false): boolean {
+  private async openAssistantPurchase(key: string, categoryId: number, done: (success: boolean) => void): Promise<void> {
+    try {
+      const notification = this.notifications.find(n => this.getNotificationKey(n) === key);
+      if (!notification || !this.notificationCard(notification) ||
+          !this.categoriesList?.some(c => c.id === categoryId) ||
+          this.isProcessedNotification(notification) || this.isDismissedNotification(notification) ||
+          [...this.reconciledPostings.values()].some(n => this.getNotificationKey(n) === key)) {
+        done(false);
+        return;
+      }
+      const postings = await this.readReconciliationPostings([notification]);
+      if (hasPossibleNotificationPosting(notification, postings, this.cardsList ?? [], this.physicalCards) ||
+          !this.convertToCardPosting(notification, false, categoryId, done)) {
+        done(false);
+      }
+    } catch { done(false); }
+  }
+
+  convertToCardPosting(
+    notification: CardNotification, fromPendingNotification = false, categoryId?: number,
+    completed?: (success: boolean) => void
+  ): boolean {
     const notificationDate = this.getNotificationDate(notification.date);
 
     if (!notificationDate) {
@@ -655,6 +712,7 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
             editing: false,
             adding: true,
             note: notification.note,
+            categoryId,
             detectedPhysicalCardLastFourDigits: notification.detectedPhysicalCardLastFourDigits,
             provisioned: false,
             invoiceClosing,
@@ -669,6 +727,7 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
         dialogRef.afterClosed().subscribe((result) => {
           if (!result) {
             if (fromPendingNotification) this.pendingNotificationHandled = false;
+            completed?.(false);
             return;
           }
 
@@ -678,6 +737,9 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
           this.cardPostingsService.createFromNotification(payload).subscribe({
             next: async (cardposting) => {
               if (cardposting) {
+                const category = this.categoriesList?.find(c => c.id === cardposting.categoryId);
+                if (category?.id && cardposting.categoryId !== categoryId)
+                  void this.assistantContext?.rememberCategory(notification.description, { id: category.id, name: category.name }).catch(() => {});
                 this.addKnownCardPosting(cardposting);
                 if (cardposting.id) {
                   this.reconciledPostings.set(cardposting.id, notification);
@@ -697,15 +759,18 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
               this.peopleListChange.emit(this.peopleList);
               this.cardPostingSavingChange.emit(false);
               this.cardPostingCreated.emit(cardposting);
+              completed?.(true);
             },
             error: () => {
               this.cardPostingSavingChange.emit(false);
               if (fromPendingNotification) this.pendingNotificationHandled = false;
+              completed?.(false);
             },
           });
         });
       },
       error: () => {
+        completed?.(false);
         if (fromPendingNotification) {
           this.pendingNotificationHandled = false;
           this.pendingNotificationRequested = true;
@@ -1247,6 +1312,8 @@ private isDuplicate(notification: CardNotification): boolean {
   }
 
   ngOnDestroy(): void {
+    this.removeContext?.();
+    if (this.assistantBridge) this.assistant?.unregister(this.assistantBridge);
     window.removeEventListener('card-notification-route-ready', this.handlePendingNotificationRouteReady);
 
     if (this.intervalId) {

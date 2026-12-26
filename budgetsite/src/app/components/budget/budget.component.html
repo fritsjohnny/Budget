@@ -24,6 +24,7 @@
                     </div>
                 </mat-expansion-panel-header>
                 <app-datepicker
+                    [reference]="reference"
                     [showMonthName]="false"
                     (referenceChange)="referenceChanges($event)"
                     (monthChange)="monthName = $event"

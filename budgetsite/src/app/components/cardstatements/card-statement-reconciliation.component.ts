@@ -22,6 +22,8 @@ import { CardStatementsService } from 'src/app/services/cardstatements/cardstate
 import { CardsInvoiceClosingService } from 'src/app/services/cardsinvoiceclosing/cardsinvoiceclosing.service';
 import { Messenger } from 'src/app/common/messenger';
 import { prepareApiDates } from 'src/app/utils/api-date.util';
+import { AssistantTools } from 'src/app/assistant/assistant-tools';
+import { ReconciliationPreview, ReconciliationRequest, reconciliationRequest } from 'src/app/assistant/reconciliation';
 import {
   CardStatementReconciliationDraftService,
 } from 'src/app/services/cardstatements/card-statement-reconciliation-draft.service';
@@ -79,6 +81,9 @@ export class CardStatementReconciliationComponent implements OnInit {
   statusMessage = '';
   savingAliasKey?: string;
   savingPostingKey?: string;
+  aiReview?: { row: ReconciliationRow; request: ReconciliationRequest; preview: ReconciliationPreview };
+  aiReviewBusy = false;
+  aiReviewMessage = '';
   private aliases: CardStatementDescriptionAlias[] = [];
   private draftFileName?: string;
   private manualMatches: Record<string, number> = {};
@@ -96,8 +101,47 @@ export class CardStatementReconciliationComponent implements OnInit {
     private cardStatementsService: CardStatementsService,
     private invoiceClosingService: CardsInvoiceClosingService,
     private messenger: Messenger,
-    private draftService: CardStatementReconciliationDraftService
+    private draftService: CardStatementReconciliationDraftService,
+    private assistantTools: AssistantTools
   ) { }
+
+  private aiRequest(row: ReconciliationRow): ReconciliationRequest | undefined {
+    if (!row.transaction || !row.posting?.id || row.suggestedMatch || row.amountDiff || row.status === 'ignored') return undefined;
+    return reconciliationRequest(this.data.cardId, this.data.reference, row.posting.id, row.physicalCardId,
+      row.transactionOccurrence, { ...row.transaction, installment: this.normalizedInstallment(row.transaction.installment) });
+  }
+
+  canReviewWithAi(row: ReconciliationRow): boolean { return !!this.aiRequest(row); }
+
+  async previewAiReview(row: ReconciliationRow): Promise<void> {
+    const request = this.aiRequest(row);
+    if (!request || this.aiReviewBusy) return;
+    this.aiReview = undefined; this.aiReviewMessage = ''; this.aiReviewBusy = true;
+    try {
+      const preview = await this.assistantTools.previewReconciliation(request);
+      if (JSON.stringify(request) !== JSON.stringify(this.aiRequest(row))) return;
+      this.aiReview = { row, request, preview };
+    } catch { this.aiReviewMessage = 'Prévia indisponível. Confira a correspondência e a disponibilidade do Budget AI.'; }
+    finally { this.aiReviewBusy = false; }
+  }
+
+  async confirmAiReview(): Promise<void> {
+    const review = this.aiReview;
+    if (!review || this.aiReviewBusy) return;
+    this.aiReview = undefined;
+    if (JSON.stringify(review.request) !== JSON.stringify(this.aiRequest(review.row)) || !this.rows.includes(review.row)) {
+      this.aiReviewMessage = 'A correspondência mudou. Prepare uma nova prévia.'; return;
+    }
+    this.aiReviewBusy = true;
+    try {
+      await this.assistantTools.confirmReconciliation(review.preview.token);
+      const posting = review.row.posting!;
+      this.persistReconciliationMatch(review.row, posting, true);
+      delete this.pendingMatches[review.row.transactionKey ?? ''];
+      this.aiReviewMessage = 'Correspondência salva no Budget.';
+    } catch { this.aiReviewMessage = 'Não foi possível confirmar. Confira a fatura antes de tentar novamente.'; }
+    finally { this.aiReviewBusy = false; }
+  }
 
   ngOnInit(): void {
     this.restoreDraft();

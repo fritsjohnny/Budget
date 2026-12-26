@@ -1,4 +1,4 @@
-import { finalize, of } from 'rxjs';
+import { finalize, of, Subscription } from 'rxjs';
 import { CdkDragDrop, moveItemInArray } from '@angular/cdk/drag-drop';
 import {
   AfterViewInit,
@@ -6,8 +6,12 @@ import {
   Component,
   ElementRef,
   OnInit,
+  OnDestroy,
+  Optional,
   ViewChild,
 } from '@angular/core';
+import { AssistantContext } from 'src/app/assistant/assistant-context';
+import { ActivatedRoute } from '@angular/router';
 import { MatDialog } from '@angular/material/dialog';
 import {
   animate,
@@ -82,7 +86,9 @@ import { catchError, map } from 'rxjs/operators';
     ]),
   ],
 })
-export class BudgetComponent implements OnInit, AfterViewInit {
+export class BudgetComponent implements OnInit, AfterViewInit, OnDestroy {
+  private removeAssistantContext?: () => void;
+  private assistantChanges?: Subscription;
   readonly modernLayoutContext: BudgetComponent = this;
 
   get useModernLayout(): boolean {
@@ -109,6 +115,8 @@ export class BudgetComponent implements OnInit, AfterViewInit {
   loadingMessage: string = 'Carregando...';
   private budgetRefreshRequestId = 0;
   focusedExpenseId?: number;
+  private assistantFocus?: { type: 'expense' | 'income'; id: number };
+  private assistantRoute?: Subscription;
   focusedIncomeId?: number;
 
   reference?: string;
@@ -234,7 +242,9 @@ export class BudgetComponent implements OnInit, AfterViewInit {
     private cardReceiptsService: CardReceiptsService,
     private budget: BudgetService,
     private _liveAnnouncer: LiveAnnouncer,
-    library: FaIconLibrary
+    library: FaIconLibrary,
+    @Optional() private assistantContext?: AssistantContext,
+    @Optional() private route?: ActivatedRoute
   ) {
     library.addIcons(faWhatsapp);
   }
@@ -341,7 +351,26 @@ export class BudgetComponent implements OnInit, AfterViewInit {
   }
 
   ngOnInit() {
+    this.assistantRoute = this.route?.queryParamMap.subscribe(params => {
+      const reference = params.get('reference');
+      const type = params.get('focusType');
+      const id = Number(params.get('focusId'));
+      this.assistantFocus = (type === 'expense' || type === 'income') && Number.isSafeInteger(id) && id > 0
+        ? { type, id } : undefined;
+      if (reference && /^\d{4}(0[1-9]|1[0-2])$/.test(reference) && reference !== this.reference) {
+        this.referenceChanges(reference);
+      } else if (this.isBudgetLoaded) this.focusAssistantEntry();
+    });
+    this.assistantChanges = this.assistantContext?.changes$.subscribe(() => this.refresh(false));
+    this.removeAssistantContext?.();
+    this.removeAssistantContext = this.assistantContext?.register('budget', () => ({
+      component: 'Budget', selection: { reference: this.reference,
+        recordId: this.focusedExpenseId ?? this.focusedIncomeId,
+        recordType: this.focusedExpenseId ? 'expense' : this.focusedIncomeId ? 'income' : undefined }
+    }));
   }
+
+  ngOnDestroy(): void { this.removeAssistantContext?.(); this.assistantChanges?.unsubscribe(); this.assistantRoute?.unsubscribe(); }
 
   ngAfterViewInit(): void {
     this.cd.detectChanges();
@@ -521,6 +550,7 @@ export class BudgetComponent implements OnInit, AfterViewInit {
           this.loadPanelState();
 
           this.isBudgetLoaded = true;
+          this.focusAssistantEntry();
         },
         error: () => {
           if (
@@ -900,6 +930,9 @@ export class BudgetComponent implements OnInit, AfterViewInit {
         } else {
           this.expenseService.update(result).subscribe({
             next: () => {
+              const category = this.categoriesList?.find(c => c.id === result.categoryId);
+              if (category?.id && result.categoryId !== expense.categoryId)
+                void this.assistantContext?.rememberCategory(result.description, { id: category.id, name: category.name }).catch(() => {});
               this.expenses
                 .filter((t) => t.id === result.id)
                 .map((t) => {
@@ -1565,6 +1598,19 @@ export class BudgetComponent implements OnInit, AfterViewInit {
     localStorage.setItem('expensesPanelExpanded', 'true');
     if (wasExpanded) {
       this.focusBudgetEntry('expense', id);
+    }
+  }
+
+  private focusAssistantEntry(): void {
+    const focus = this.assistantFocus;
+    if (!focus) return;
+    this.assistantFocus = undefined;
+    if (focus.type === 'expense' && this.expensesNoFilter?.some(row => row.id === focus.id)) {
+      this.justToPay = false; this.showUpcomingExpenses = false; this.expenses = this.expensesNoFilter;
+      this.focusCreatedExpense(focus.id);
+    } else if (focus.type === 'income' && this.incomesNoFilter?.some(row => row.id === focus.id)) {
+      this.justToReceive = false; this.incomes = this.incomesNoFilter;
+      this.focusCreatedIncome(focus.id);
     }
   }
 

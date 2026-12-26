@@ -1,0 +1,354 @@
+<ng-template #aiGlyph>
+  <svg viewBox="0 0 64 64" aria-hidden="true">
+    <path class="slice slice-cyan" fill="#009dff" d="M29 5A28 28 0 1 0 47 55L35 40 29 29Z"/>
+    <path class="slice slice-blue" fill="#0863e8" d="M30 43 35 38 47 55A28 28 0 0 1 30 61Z"/>
+    <path class="slice slice-red" fill="#ff3039" d="M36 2A29 29 0 0 1 62 28H39L35 23Z"/>
+    <path class="slice slice-orange" fill="#ff9200" d="M40 34H62A29 29 0 0 1 52 51L38 40Z"/>
+    <circle cx="30" cy="33" r="15" fill="#3849b8" stroke="#dce7ff" stroke-width="2"/>
+    <g class="stars" fill="#fff">
+      <path d="M27 23c1.5 6.2 3.6 8.3 10 10-6.4 1.5-8.5 3.7-10 10-1.6-6.3-3.7-8.5-10-10 6.3-1.7 8.4-3.8 10-10Z"/>
+      <path d="M36 22c.8 3.4 2 4.6 5 5-3 .9-4.2 2.1-5 5-.7-2.9-1.9-4.1-5-5 3.1-.4 4.3-1.6 5-5Z"/>
+      <path d="M37 35c.5 2.3 1.4 3.2 3.5 3.5-2.1.6-3 1.4-3.5 3.5-.5-2.1-1.3-2.9-3.5-3.5 2.2-.3 3-1.2 3.5-3.5Z"/>
+    </g>
+  </svg>
+</ng-template>
+<button class="assistant-fab" [class.fab-hidden]="open" [class.listening]="listening" [class.thinking-orb]="busy"
+  [class.motion-paused]="!visible" type="button" aria-label="Abrir Budget AI" title="Abrir Budget AI. Use as setas para mover."
+  (pointerdown)="pointerStart($event)" (pointermove)="pointerMove($event)" (pointerup)="pointerEnd($event)"
+  (pointercancel)="pointerEnd($event, true)" (keydown)="fabKey($event)" (click)="fabClick($event)">
+  <span class="fab-orb ai-orb" aria-hidden="true"></span>
+  <ng-container *ngTemplateOutlet="aiGlyph"></ng-container>
+</button>
+
+<section *ngIf="open" class="assistant-panel" aria-label="Budget AI" [style.left.px]="panelLeft"
+  [style.top.px]="panelTop" [style.width.px]="panelWidth" [style.height.px]="panelHeight">
+  <header class="ai-header">
+    <span class="sheet-handle" aria-hidden="true"></span>
+    <button type="button" class="icon-button" aria-label="Voltar ou fechar" (click)="backFromPanel()"><mat-icon>arrow_back</mat-icon></button>
+    <div class="ai-title"><span class="ai-mark ai-orb" [class.listening]="listening" [class.thinking-orb]="busy" aria-hidden="true"><ng-container *ngTemplateOutlet="aiGlyph"></ng-container></span><strong>Budget AI</strong></div>
+    <button type="button" class="icon-button" aria-label="Menu Budget AI" [attr.aria-expanded]="menuOpen" (click)="menuOpen = !menuOpen"><mat-icon>more_horiz</mat-icon></button>
+  </header>
+  <div class="panel-menu" *ngIf="menuOpen">
+    <button (click)="page = 'history'; menuOpen = false">Histórico da sessão</button>
+    <button (click)="page = 'alerts'; menuOpen = false">Alertas locais</button>
+    <button (click)="page = 'actions'; menuOpen = false">Ações e simulações</button>
+    <button (click)="page = 'settings'; menuOpen = false; loadVoices()">Configurações e memória</button>
+  </div>
+  <div class="ai-scroll" #conversation>
+    <ng-container *ngIf="page === 'chat'">
+      <div class="empty-state" *ngIf="!messages.length">
+      <div class="welcome">
+        <span class="welcome-icon ai-orb" aria-hidden="true"><ng-container *ngTemplateOutlet="aiGlyph"></ng-container></span>
+        <h2>Como posso ajudar?</h2>
+        <p>Converse sobre seus lançamentos e seu orçamento.</p>
+      </div>
+      <div *ngIf="!modelInstalled" class="setup-card">
+        <strong>Ativar Budget AI</strong>
+        <p>Prepare o modelo local para conversar com privacidade.</p>
+        <button class="primary" (click)="page = 'setup'">Ativar agora</button>
+      </div>
+      <p class="browser-note" *ngIf="!native">Modelo e voz locais estão disponíveis no Android.</p>
+      <div class="chips" *ngIf="!messages.length">
+        <button (click)="startReview(); page = 'chat'"><mat-icon>credit_card</mat-icon> Revisar compras</button>
+        <button (click)="page = 'actions'"><mat-icon>query_stats</mat-icon> Simular orçamento</button>
+        <button (click)="page = 'attachments'"><mat-icon>image</mat-icon> Analisar imagem</button>
+      </div>
+      </div>
+      <ng-container *ngFor="let item of messages">
+        <div class="bubble" [class.user]="item.role === 'user'">{{ item.text }}</div>
+        <button *ngIf="native && item.role === 'assistant'" type="button" class="text-action" (click)="toggleMessageSpeech(item.text)"
+          [attr.aria-label]="speech.current && readingText === item.text ? 'Parar leitura' : 'Ouvir resposta'">
+          <mat-icon>{{ speech.current && readingText === item.text ? 'stop' : 'volume_up' }}</mat-icon>
+          {{ speech.current && readingText === item.text ? 'Parar leitura' : 'Ouvir resposta' }}
+        </button>
+      </ng-container>
+      <div *ngIf="busy" class="thinking" aria-live="polite">Processando…</div>
+  <div class="action-card" *ngIf="navigation as target">
+    <strong>Abrir {{ target.destination }}</strong>
+    <p *ngIf="target.reference">Referência {{ target.reference }}</p>
+    <button (click)="openNavigation()">Abrir tela</button>
+    <button (click)="navigation = undefined">Cancelar</button>
+  </div>
+  <div class="action-card" *ngIf="recordProposal as record">
+    <strong>{{ record.operation === 'delete' ? 'Excluir' : 'Editar' }} {{ record.kind === 'expense' ? 'despesa' : 'receita' }} #{{ record.id }}</strong>
+    <p *ngIf="record.operation === 'update'">{{ record.description }} · {{ record.amount | currency:'BRL' }}</p>
+    <button *ngIf="!recordApproval" [disabled]="busy" (click)="previewRecord()">Preparar prévia</button>
+    <ng-container *ngIf="recordApproval as approval">
+      <p>Registro atual {{ approval.state.description }} · {{ approval.state.reference }} · {{ approval.state.amount | currency:'BRL' }}</p>
+      <button [disabled]="busy" (click)="confirmRecord()">Confirmar {{ record.operation === 'delete' ? 'exclusão' : 'edição' }}</button>
+    </ng-container>
+    <button [disabled]="busy" (click)="recordProposal = undefined; recordApproval = undefined">Cancelar</button>
+  </div>
+  <div class="action-card" *ngIf="undoRecord && toolsEnabled">
+    <button *ngIf="!undoRequested" (click)="undoRequested = true">Desfazer última edição</button>
+    <ng-container *ngIf="undoRequested">
+      <p>Confirme a restauração dos valores anteriores.</p>
+      <button [disabled]="busy" (click)="confirmUndo()">Confirmar restauração</button>
+      <button (click)="undoRequested = false">Cancelar</button>
+    </ng-container>
+  </div>
+  <div class="action-card" *ngIf="movementProposal">
+    <strong>{{ movementProposal.kind === 'transfer' ? 'Transferência interna' : movementProposal.kind === 'expense' ? 'Baixa de despesa' : 'Recebimento de receita' }}</strong>
+    <p>{{ movementProposal.amount | currency:'BRL' }} · {{ movementProposal.date }} · Conta #{{ movementProposal.accountId }}</p>
+    <button *ngIf="!movementApproval" [disabled]="busy" (click)="previewMovement()">Preparar prévia</button>
+    <ng-container *ngIf="movementApproval">
+      <p>{{ movementApproval.state.description }} · {{ movementApproval.state.account.name }}</p>
+      <p *ngIf="movementApproval.state.target">Destino {{ movementApproval.state.target?.name }} · Bruto {{ movementApproval.grossAmount | currency:'BRL' }}</p>
+      <button [disabled]="busy" (click)="confirmMovement()">Confirmar no Budget</button>
+    </ng-container>
+    <button [disabled]="busy" (click)="movementProposal = undefined; movementApproval = undefined">Cancelar</button>
+  </div>
+  <div class="action-card" *ngIf="entryProposal">
+    <strong>Nova {{ entryProposal.kind === 'expense' ? 'despesa' : 'receita' }}</strong>
+    <p>{{ entryProposal.description }} · {{ entryProposal.amount | currency:'BRL' }} · {{ entryProposal.reference }}</p>
+    <button *ngIf="!entryApproval" [disabled]="busy" (click)="previewEntry()">Preparar prévia</button>
+    <ng-container *ngIf="entryApproval">
+      <p>Categoria {{ entryApproval.category || 'não aplicável' }} · Conta {{ entryApproval.account || 'não definida' }}</p>
+      <button [disabled]="busy" (click)="confirmEntry()">Confirmar lançamento</button>
+    </ng-container>
+    <button [disabled]="busy" (click)="entryProposal = undefined; entryApproval = undefined">Cancelar</button>
+  </div>
+  <div class="action-card" *ngIf="adjustmentProposal">
+    <p>Ajuste de {{ adjustmentProposal.kind === 'expense' ? 'despesa' : 'receita' }} · registro {{ adjustmentProposal.id }}</p>
+    <p>Diferença proposta: R$ {{ adjustmentProposal.delta | number:'1.2-2' }}</p>
+    <button type="button" *ngIf="!adjustmentApproval" [disabled]="busy" (click)="previewAdjustment()">Preparar prévia</button>
+    <ng-container *ngIf="adjustmentApproval">
+      <p>{{ adjustmentApproval.state.description }} · {{ adjustmentApproval.state.reference }}</p>
+      <p>{{ adjustmentApproval.state.amount }} → {{ adjustmentApproval.newAmount }}</p>
+      <p *ngIf="adjustmentApproval.state.linkedId">O registro vinculado também será ajustado.</p>
+      <button type="button" [disabled]="busy" (click)="confirmAdjustment()">Confirmar ajuste</button>
+    </ng-container>
+    <button type="button" [disabled]="busy" (click)="adjustmentProposal = undefined; adjustmentApproval = undefined">Cancelar</button>
+  </div>
+  <div *ngIf="categoryProposal">
+    <p>Proposta de categoria · {{ categoryProposal.operation }} · {{ categoryProposal.id }} · {{ categoryProposal.name }}</p>
+    <button mat-button *ngIf="!approval" [disabled]="busy" (click)="previewCategory()">Preparar prévia</button>
+    <ng-container *ngIf="approval">
+      <p>Anterior: {{ approval.plan.previousName }} · Novo: {{ approval.plan.name }}</p>
+      <button mat-raised-button color="warn" [disabled]="busy" (click)="confirmCategory()">Confirmar alteração na API</button>
+    </ng-container>
+    <button mat-button (click)="categoryProposal = undefined; approval = undefined">Cancelar</button>
+  </div>
+
+      <div class="image-review" *ngIf="hasImage || drafts.length">
+    <ng-container *ngIf="hasImage">
+      <textarea aria-label="Texto reconhecido" [(ngModel)]="ocr"></textarea>
+      <p *ngIf="documentNotice">{{ documentNotice }}</p>
+      <label *ngIf="!documentNotice"><input type="checkbox" [(ngModel)]="useVision"> Usar visão multimodal local</label>
+      <button mat-button type="button" [disabled]="busy || !modelInstalled" (click)="analyzeImage()">Analisar</button>
+      <button mat-button type="button" (click)="clearImage()">Descartar imagem</button>
+    </ng-container>
+    <div *ngFor="let draft of drafts">
+      <strong>Proposta editável</strong>
+      <select aria-label="Tipo" [(ngModel)]="draft.type">
+        <option value="unknown">Indefinido</option><option value="card_purchase">Compra no cartão</option>
+        <option value="expense">Despesa</option><option value="income">Receita</option><option value="yield">Rendimento</option>
+      </select>
+      <input aria-label="Descrição" [(ngModel)]="draft.description">
+      <input aria-label="Data" type="date" [(ngModel)]="draft.date">
+      <label>Valor <input type="number" min="0" step="0.01" [(ngModel)]="draft.amount"></label>
+      <label>Bruto <input type="number" min="0" step="0.01" [(ngModel)]="draft.gross"></label>
+      <label>Líquido <input type="number" min="0" step="0.01" [(ngModel)]="draft.net"></label>
+      <label>Parcelas <input type="number" min="1" [(ngModel)]="draft.installments"></label>
+      <select aria-label="Cartão" [(ngModel)]="draft.cardId"><option [ngValue]="null">Sem cartão</option>
+        <option *ngFor="let card of catalog.cards" [ngValue]="card.id">{{ card.name }}</option></select>
+      <select aria-label="Conta" [(ngModel)]="draft.accountId"><option [ngValue]="null">Sem conta</option>
+        <option *ngFor="let account of catalog.accounts" [ngValue]="account.id">{{ account.name }}</option></select>
+      <select aria-label="Categoria" [(ngModel)]="draft.categoryId"><option [ngValue]="null">Sem categoria</option>
+        <option *ngFor="let category of catalog.categories" [ngValue]="category.id">{{ category.name }}</option></select>
+      <p>{{ draft.ambiguity }}</p>
+      <button mat-button type="button" *ngIf="toolsEnabled && (draft.type === 'expense' || draft.type === 'income')"
+        [disabled]="busy || !draft.date || !draft.amount || !!draft.cardId || (draft.installments || 1) > 1"
+        (click)="prepareDraft(draft)">Preparar lançamento</button>
+      <button mat-button type="button" *ngIf="draft.type === 'card_purchase'" [disabled]="busy || !toolsEnabled" (click)="checkCardDraft(draft)">Conferir duplicidade no cartão</button>
+    </div>
+    <p *ngIf="duplicateMessage">{{ duplicateMessage }}</p>
+    <p *ngIf="drafts.length">Propostas ainda não são lançamentos. Revise no formulário normal do Budget.</p>
+    <button mat-button type="button" *ngIf="drafts.length" (click)="clearImage()">Limpar propostas</button>
+
+      </div>
+  <ng-container *ngIf="review.state === 'categorizing' && review.next as item">
+    <p>{{ item.description }} · {{ item.amount | currency:'BRL' }} · {{ item.cardName }} · {{ item.date | date:'dd/MM/yyyy' }}</p>
+    <button mat-button *ngIf="suggestedCategoryId as id" (click)="choose(id)">Sugestão lembrada: {{ categoryName(id) }}</button>
+    <input aria-label="Buscar categoria" [(ngModel)]="query" placeholder="Buscar categoria">
+    <button mat-button *ngIf="modelInstalled" [disabled]="busy" (click)="send('Sugira a melhor categoria para esta compra')">Sugerir categoria</button>
+    <div class="options">
+      <button mat-button *ngFor="let category of options" (click)="choose(category.id, true)">{{ category.name }}</button>
+    </div>
+    <button mat-button (click)="skip()">Pular</button>
+    <button mat-button (click)="cancel()">Cancelar</button>
+  </ng-container>
+  <ng-container *ngIf="review.state === 'review'">
+    <p>Confirme o lote para abrir os lançamentos e revisar cada um.</p>
+    <p *ngFor="let item of review.items">{{ item.description }} · {{ item.amount | currency:'BRL' }} · {{ item.cardName }} · {{ item.date | date:'dd/MM/yyyy' }} · {{ categoryName(item.categoryId) }}</p>
+    <button mat-raised-button color="primary" (click)="confirm()">Confirmar lote</button>
+    <button mat-button (click)="cancel()">Cancelar</button>
+  </ng-container>
+
+    </ng-container>
+    <ng-container *ngIf="page === 'alerts'">
+      <button class="back" (click)="page = 'chat'"><mat-icon>arrow_back</mat-icon> Conversa</button>
+      <h2>Seus alertas locais</h2>
+      <p *ngIf="!insightsEnabled">Ative os alertas nas configurações.</p>
+      <p *ngFor="let insight of insights">{{ insight.text }}</p>
+      <ng-container *ngIf="!insights.length && cachedInsightSummary as cached">
+        <p class="cached-summary">{{ cached.summary }}</p>
+        <small>{{ cached.updatedAt | date:'dd/MM/yyyy HH:mm' }}</small>
+      </ng-container>
+      <p *ngIf="insightsEnabled && !insights.length && !cachedInsightSummary">Nenhum alerta disponível.</p>
+    </ng-container>
+    <ng-container *ngIf="page === 'history'">
+      <button class="back" (click)="page = 'chat'"><mat-icon>arrow_back</mat-icon> Conversa</button>
+      <h2>Histórico da sessão</h2>
+      <p *ngIf="!messages.length">Ainda não há mensagens.</p>
+      <div class="bubble" *ngFor="let item of messages" [class.user]="item.role === 'user'">{{ item.text }}</div>
+    </ng-container>
+    <ng-container *ngIf="page === 'setup'">
+      <button class="back" (click)="page = 'chat'"><mat-icon>arrow_back</mat-icon> Conversa</button>
+      <h2>Ativar Budget AI</h2>
+      <div class="settings-card">
+        <label for="budget-ai-model">Modelo local</label>
+        <select id="budget-ai-model" [ngModel]="selectedModelId" (ngModelChange)="selectCatalogModel($event)" [disabled]="downloading">
+          <option *ngFor="let item of modelCatalog" [value]="item.id">{{ item.label }}{{ item.id === 'gemma4-e4b' ? ' · recomendado' : '' }}</option>
+        </select>
+        <p>Conversa e visão local · {{ formatDownloadBytes(modelBytes) }}</p>
+        <p>Licença {{ selectedModel.license }}. Download por Wi-Fi com verificação de integridade. Os outros modelos são preservados.</p>
+        <a [href]="catalogSource(selectedModel)" target="_blank" rel="noopener">Consultar modelo e licença</a>
+        <label *ngIf="!selectedInstalled"><input type="checkbox" [(ngModel)]="modelConsent"> Aceito baixar o modelo sob a licença {{ selectedModel.license }}</label>
+        <button class="primary" *ngIf="!downloading && !selectedInstalled" [disabled]="!modelConsent || !native" (click)="downloadModel()">Baixar e ativar</button>
+        <button class="primary" *ngIf="!downloading && selectedInstalled" [disabled]="!native" (click)="activateSelectedModel()">Ativar modelo instalado</button>
+        <div class="download-progress" *ngIf="downloading">
+          <div class="download-progress-label"><strong>{{ downloadPhase === 'verifying' ? 'Verificando modelo' : 'Baixando modelo' }}</strong><strong>{{ downloadPercent }}%</strong></div>
+          <div class="download-track" role="progressbar" aria-label="Download do modelo" aria-valuemin="0" aria-valuemax="100"
+            [attr.aria-valuenow]="downloadPercent" [attr.aria-valuetext]="formatDownloadBytes(downloadBytes) + ' de ' + formatDownloadBytes(modelBytes)">
+            <span [style.width.%]="downloadPercent"></span>
+          </div>
+          <div class="download-progress-label"><small>{{ formatDownloadBytes(downloadBytes) }} de {{ formatDownloadBytes(modelBytes) }}</small></div>
+          <button type="button" class="secondary-outline" [disabled]="cancellingDownload" (click)="cancelDownload()">{{ cancellingDownload ? 'Cancelando…' : 'Cancelar' }}</button>
+        </div>
+        <p role="status" *ngIf="downloadError">{{ downloadError }}</p>
+      </div>
+      <button type="button" class="text-action" *ngIf="!downloading" (click)="openModelManager()">Gerenciar modelos</button>
+    </ng-container>
+    <ng-container *ngIf="page === 'models'">
+      <button class="back" type="button" (click)="page = 'settings'"><mat-icon>arrow_back</mat-icon> Configurações</button>
+      <h2>Modelos locais</h2>
+      <p>Gerencie o armazenamento neste aparelho. Excluir um modelo não altera seus lançamentos.</p>
+      <p class="browser-note" *ngIf="!native">O armazenamento de modelos está disponível no Android.</p>
+      <div *ngIf="pendingModelAction as action" class="action-card model-confirm" role="alert">
+        <strong>{{ action.type === 'delete' ? 'Excluir arquivos do modelo?' : 'Desativar o modelo atual?' }}</strong>
+        <p>{{ action.type === 'delete' ? 'Os arquivos e o download parcial deste modelo serão removidos do aparelho.' : 'A conversa local ficará indisponível até você ativar um modelo. Os arquivos serão mantidos.' }}</p>
+        <div class="model-actions">
+          <button type="button" class="primary" [disabled]="modelActionBusy" (click)="confirmModelAction()">{{ action.type === 'delete' ? 'Confirmar exclusão' : 'Confirmar desativação' }}</button>
+          <button type="button" class="secondary-outline" [disabled]="modelActionBusy" (click)="pendingModelAction = undefined">Cancelar</button>
+        </div>
+      </div>
+      <p role="status" *ngIf="modelManagerError">{{ modelManagerError }}</p>
+      <article class="settings-card model-card" *ngFor="let item of modelCatalog">
+        <div class="model-heading"><strong>{{ item.label }}</strong><span class="model-state">{{ modelState(item.id) }}</span></div>
+        <p>{{ item.runtime === 'litert' ? 'LiteRT-LM' : 'llama.cpp / GGUF' }} · {{ item.license }}</p>
+        <p>Previsto: {{ formatDownloadBytes(catalogSize(item.id)) }} · No aparelho: {{ formatDownloadBytes(modelStorage(item.id)) }}</p>
+        <p *ngIf="modelStatus(item.id)?.partialBytes">Parcial: {{ formatDownloadBytes(modelStatus(item.id)?.partialBytes || 0) }}</p>
+        <div class="model-actions">
+          <button type="button" class="secondary-outline" *ngIf="activeModelId !== item.id"
+            [disabled]="!native || downloading || modelActionBusy" (click)="configureModel(item.id)">
+            {{ modelStatus(item.id)?.installed ? 'Selecionar para ativar' : 'Selecionar para baixar' }}
+          </button>
+          <button type="button" class="secondary-outline" *ngIf="activeModelId === item.id"
+            [disabled]="!native || downloading || modelActionBusy" (click)="requestModelAction('deactivate', item.id)">Desativar</button>
+          <button type="button" class="secondary-outline" *ngIf="activeModelId !== item.id && modelStorage(item.id) > 0"
+            [disabled]="!native || downloading || modelActionBusy" (click)="requestModelAction('delete', item.id)">Excluir arquivos</button>
+        </div>
+      </article>
+    </ng-container>
+    <ng-container *ngIf="page === 'settings'">
+      <button class="back" (click)="page = 'chat'"><mat-icon>arrow_back</mat-icon> Conversa</button>
+      <h2>Configurações</h2>
+      <div class="settings-card">
+        <strong>Modelo local</strong>
+        <p>{{ modelInstalled ? 'Ativo neste aparelho' : 'Ainda não ativado' }}</p>
+        <button class="primary" (click)="openModelManager()">Gerenciar modelos</button>
+        <button class="secondary-outline" *ngIf="!modelInstalled" (click)="page = 'setup'">Ativar Budget AI</button>
+        <details><summary>Opções avançadas</summary><button (click)="importModel()" [disabled]="busy">Importar outro modelo</button></details>
+      </div>
+      <div class="settings-card">
+        <strong>Voz do Budget AI</strong>
+        <p>Vozes em português disponíveis neste aparelho, sem conexão.</p>
+        <button type="button" class="secondary-outline" *ngIf="!voiceSettingsLoaded" (click)="loadVoices()" [disabled]="voiceSettingsLoading">Consultar vozes</button>
+        <ng-container *ngIf="voiceSettingsLoaded">
+          <label for="budget-ai-voice">Voz para leitura</label>
+          <select id="budget-ai-voice" [ngModel]="selectedVoice" (ngModelChange)="selectVoice($event)" [disabled]="!voiceOptions.length || voiceSettingsLoading">
+            <option *ngIf="!selectedVoice && voiceOptions.length" value="" disabled>Selecione uma voz</option>
+            <option *ngIf="!voiceOptions.length" value="">Nenhuma voz offline disponível</option>
+            <option *ngFor="let option of voiceOptions" [value]="option.name">{{ option.name }} · {{ option.language }}{{ option.quality != null ? ' · qualidade ' + option.quality : '' }}</option>
+          </select>
+          <div class="voice-actions">
+            <button type="button" class="secondary-outline" (click)="previewVoice()" [disabled]="!selectedVoice || !!speech.current"><mat-icon>volume_up</mat-icon> Prévia</button>
+            <button type="button" class="secondary-outline" (click)="stopSpeech()" [disabled]="!speech.current"><mat-icon>stop</mat-icon> Parar</button>
+          </div>
+        </ng-container>
+        <p role="status" *ngIf="voiceSettingsMessage">{{ voiceSettingsMessage }}</p>
+      </div>
+      <label class="setting-row"><input type="checkbox" [ngModel]="toolsEnabled" (ngModelChange)="updateApiConsent($event)"> Permitir consultas à API para esta conta</label>
+      <label class="setting-row" *ngIf="toolsEnabled"><input type="checkbox" [(ngModel)]="advancedEnabled"> Permitir diagnóstico e consultas SQL nesta sessão</label>
+      <label class="setting-row"><input type="checkbox" [ngModel]="insightsEnabled" (ngModelChange)="updateInsightConsent($event)"> Consultar o Budget e mostrar alertas locais enquanto o app estiver aberto</label>
+  <details *ngIf="context as ctx">
+    <summary>Contexto e memória</summary>
+    <label><input type="checkbox" [(ngModel)]="ctx.contextEnabled"> Usar contexto da tela</label>
+    <label><input type="checkbox" [(ngModel)]="ctx.learningEnabled"> Aprender correções confirmadas</label>
+    <button mat-button (click)="saveMemory()">Salvar preferências</button>
+    <input aria-label="Preferência financeira" [(ngModel)]="preferenceText" placeholder="Adicionar preferência">
+    <button mat-button (click)="addPreference()">Adicionar</button>
+    <div *ngFor="let entry of ctx.entries">
+      <input aria-label="Editar memória" maxlength="200" [ngModel]="entry.text" (ngModelChange)="ctx.editMemory(entry, $event)">
+      <button mat-button (click)="removeMemory(entry.id)">Remover</button>
+    </div>
+  </details>
+
+      <button class="text-action" (click)="makeReport()">Gerar relatório técnico</button>
+  <ng-container *ngIf="report">
+    <textarea aria-label="Relatório técnico" [(ngModel)]="report"></textarea>
+    <button mat-button type="button" (click)="shareReport()">Compartilhar relatório</button>
+  </ng-container>
+
+    </ng-container>
+    <ng-container *ngIf="page === 'actions'">
+      <button class="back" (click)="page = 'chat'"><mat-icon>arrow_back</mat-icon> Conversa</button>
+      <h2>Ações</h2>
+      <button class="action-card" (click)="page = 'chat'; startReview()">Revisar compras detectadas</button>
+      <label class="setting-row"><input type="checkbox" [ngModel]="toolsEnabled" (ngModelChange)="updateApiConsent($event)"> Permitir consultas à API para esta conta</label>
+  <details>
+    <summary>Projeção e simulação</summary>
+    <input aria-label="Referência inicial AAAAMM" placeholder="AAAAMM" [(ngModel)]="projectionReference">
+    <label>Saldo inicial <input type="number" [(ngModel)]="initialBalance"></label>
+    <label>Gasto simulado <input type="number" min="0" [(ngModel)]="simulatedCost"></label>
+    <label>Parcelas <input type="number" min="1" max="12" [(ngModel)]="installments"></label>
+    <button mat-button [disabled]="busy || !toolsEnabled" (click)="calculateProjection()">Consultar e simular</button>
+    <p>Totais mensais do Budget. Rendimentos ficam separados do saldo disponível.</p>
+    <div *ngFor="let month of projection; index as i">
+      {{ month.reference }} · Parcelado {{ month.balanceWithoutYield | currency:'BRL' }} ·
+      À vista {{ cashProjection[i].balanceWithoutYield | currency:'BRL' }} ·
+      Rendimentos {{ month.recordedYield | currency:'BRL' }} ·
+      <strong *ngIf="month.margin !== 'ok'">{{ month.margin === 'negative' ? 'Déficit' : 'Margem baixa' }}</strong>
+    </div>
+  </details>
+
+    </ng-container>
+    <ng-container *ngIf="page === 'attachments'">
+      <button class="back" (click)="page = 'chat'"><mat-icon>arrow_back</mat-icon> Conversa</button>
+      <h2>Anexar imagem</h2>
+      <p>A imagem será analisada neste aparelho.</p>
+      <button class="action-card" (click)="attachImage('select')"><mat-icon>photo_library</mat-icon> Galeria ou arquivo</button>
+      <button class="action-card" (click)="attachDocument()"><mat-icon>picture_as_pdf</mat-icon> Documento PDF</button>
+      <button class="action-card" (click)="attachImage('camera')"><mat-icon>photo_camera</mat-icon> Câmera</button>
+      <button class="action-card" (click)="attachImage('shared')"><mat-icon>share</mat-icon> Imagem compartilhada</button>
+    </ng-container>
+  </div>
+  <form class="composer" *ngIf="page === 'chat'" (ngSubmit)="send()">
+    <button type="button" class="icon-button" aria-label="Anexar imagem" (click)="page = 'attachments'"><mat-icon>add</mat-icon></button>
+    <input name="command" [(ngModel)]="input" placeholder="O que faço por você?" aria-label="Mensagem" autocomplete="off">
+    <button type="button" class="icon-button camera" aria-label="Câmera" [disabled]="busy" (click)="attachImage('camera')"><mat-icon>photo_camera</mat-icon></button>
+    <button type="button" class="send" aria-label="Microfone" *ngIf="!input.trim()" [disabled]="!voice || listening" (click)="listen()"><mat-icon>mic</mat-icon></button>
+    <button type="submit" class="send" aria-label="Enviar mensagem" *ngIf="input.trim()" [disabled]="busy"><mat-icon>send</mat-icon></button>
+  </form>
+</section>

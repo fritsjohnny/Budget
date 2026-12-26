@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "models": [
+    {
+      "id": "gemma4-e2b",
+      "label": "Gemma 4 E2B",
+      "runtime": "litert",
+      "license": "Apache-2.0",
+      "repository": "litert-community/gemma-4-E2B-it-litert-lm",
+      "revision": "7fa1d78473894f7e736a21d920c3aa80f950c0db",
+      "files": [
+        { "name": "gemma-4-E2B-it.litertlm", "localName": "model.litertlm", "size": 2583085056, "sha256": "ab7838cdfc8f77e54d8ca45eadceb20452d9f01e4bfade03e5dce27911b27e42" }
+      ]
+    },
+    {
+      "id": "gemma4-e4b",
+      "label": "Gemma 4 E4B",
+      "runtime": "litert",
+      "license": "Apache-2.0",
+      "repository": "litert-community/gemma-4-E4B-it-litert-lm",
+      "revision": "b36a48015f01c40eb6f973fc4dd3b7e67d1f734e",
+      "files": [
+        { "name": "gemma-4-E4B-it.litertlm", "localName": "model.litertlm", "size": 3486040064, "sha256": "5fe10535721076d52470ace26f54952b1648fbbaf5e56f707e5432a74dc5bd1d" }
+      ]
+    },
+    {
+      "id": "qwen35-9b",
+      "label": "Qwen 3.5 9B",
+      "runtime": "llama",
+      "license": "Apache-2.0",
+      "repository": "SoAIHQ/Qwen3.5-9B-GGUF",
+      "revision": "5032137e231885dbd88e43b118c87b804b461a61",
+      "files": [
+        { "name": "Qwen3.5-9B-Q4_K_M.gguf", "localName": "model.gguf", "size": 5780091008, "sha256": "ef6f244d63abcba4f8d30b7cbd9369e9e798fc33cf21109889373f59af329c93" },
+        { "name": "mmproj-Qwen3.5-9B-f16.gguf", "localName": "mmproj.gguf", "size": 918165952, "sha256": "97f420245a85ce129bb764e86a5e21e27d782fe6d6056c6839b9c5fdb8f38289" }
+      ]
+    },
+    {
+      "id": "gemma4-12b-gguf",
+      "label": "Gemma 4 12B · GGUF",
+      "runtime": "llama",
+      "license": "Apache-2.0",
+      "repository": "unsloth/gemma-4-12b-it-GGUF",
+      "revision": "fc034cfff751157913579611efad8462ac1be606",
+      "files": [
+        { "name": "gemma-4-12b-it-Q4_K_M.gguf", "localName": "model.gguf", "size": 7121861440, "sha256": "0a270ec9fe6b34f4a0d33992b6135117b484ebc4766ab76b51d4ae8c457e4c42" },
+        { "name": "mmproj-F16.gguf", "localName": "mmproj.gguf", "size": 175115840, "sha256": "91f086971e56d7a7d8d39e271873fccdb49541bd259d6e02c401a4f1cb7a219e" }
+      ]
+    },
+    {
+      "id": "gemma4-12b",
+      "label": "Gemma 4 12B",
+      "runtime": "litert",
+      "license": "Apache-2.0",
+      "repository": "litert-community/gemma-4-12B-it-litert-lm",
+      "revision": "605165c0f60f56592983fdf2a4a46af608ff37a0",
+      "files": [
+        { "name": "gemma-4-12B-it.litertlm", "localName": "model.litertlm", "size": 6883278368, "sha256": "58fd31b778ca2c21c80d634fb34fc5a89d11d563a38dfd3cbf1b40dbf252a8b6" }
+      ]
+    }
+  ]
+}

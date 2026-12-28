@@ -39,6 +39,24 @@ function lastFour(note?: string): string | undefined {
   return note?.match(/cart[aã]o\s+final\s*[:#-]?\s*(\d{4})\b/i)?.[1];
 }
 
+// Elimine apenas origens comprovadamente de outro cartão antes de consultar finais físicos.
+// A resolução definitiva continua usando resolveNotificationCard com todos os finais necessários.
+export function couldBelongToCard(notification: ReconciliationNotification, selectedId: number, cards: Cards[]): boolean {
+  const selected = cards.find(card => card.id === selectedId);
+  const source = notification.sourceAppPackageName?.trim().toLowerCase();
+  if (!selected || !source) return true;
+  const mapped = cards.filter(card => card.appPackageName?.trim().toLowerCase() === source);
+  if (mapped.length) return mapped.some(card => card.id === selectedId);
+  const provider = ['picpay', 'c6', 'nubank'].find(name =>
+    source.includes(name) || (name === 'nubank' && source === 'com.nu.production'));
+  if (provider) {
+    const fallback = cards.filter(card => !card.appPackageName && normalize(card.name).split(' ').includes(provider));
+    if (fallback.length) return fallback.some(card => card.id === selectedId);
+  }
+  // Sem associação conhecida, o final físico ainda pode identificar o cartão.
+  return !selected.appPackageName;
+}
+
 export function resolveNotificationCard(
   notification: ReconciliationNotification, cards: Cards[], physicalCards: CardsPhysicalCard[] = []
 ): Cards | undefined {

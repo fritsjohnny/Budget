@@ -17,13 +17,14 @@ import {
 import { Preferences } from '@capacitor/preferences';
 import { Messenger } from 'src/app/common/messenger';
 import { CardsInvoiceClosingService } from 'src/app/services/cardsinvoiceclosing/cardsinvoiceclosing.service';
-import { finalize, map, switchMap } from 'rxjs/operators';
+import { finalize, map, switchMap, timeout } from 'rxjs/operators';
 import { prepareApiDates } from 'src/app/utils/api-date.util';
 import { forkJoin } from 'rxjs';
-import { hasPossibleNotificationPosting, reconcileNotificationPostings, resolveNotificationCard } from './notification-reconciliation';
+import { couldBelongToCard, hasPossibleNotificationPosting, reconcileNotificationPostings, resolveNotificationCard } from './notification-reconciliation';
 import { getC6NotePurchaseDate, normalizeC6Merchant, parseC6Purchase, parseC6PurchaseDate } from './c6-purchase';
 import { AssistantCardBridge, BudgetAssistantService } from 'src/app/assistant/purchase-review';
 import { AssistantContext } from 'src/app/assistant/assistant-context';
+import { NotificationReloadError, notificationReloadErrorMessage, notificationReloadStep } from './notification-reload-diagnostics';
 
 interface CardNotification extends CardsPostings {
   sourceAppPackageName?: string;
@@ -588,7 +589,11 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
   private async loadNotificationPhysicalCards(notifications: CardNotification[]): Promise<void> {
     if (!notifications.some(item => item.detectedPhysicalCardLastFourDigits ||
         this.extractPhysicalCardLastFourDigits(item.note ?? '')) || !this.cardsList?.length) return;
-    if (this.physicalCardsRequest) return this.physicalCardsRequest;
+    if (this.physicalCardsRequest) {
+      await this.physicalCardsRequest;
+      // A solicitação em andamento pode ter sido feita para outro conjunto de cartões.
+      return this.loadNotificationPhysicalCards(notifications);
+    }
     const withFinal = notifications.filter(item => item.detectedPhysicalCardLastFourDigits ||
       this.extractPhysicalCardLastFourDigits(item.note ?? ''));
     const missing = this.cardsList.filter(card => card.id && !this.physicalCardsByCard.has(card.id) &&
@@ -599,7 +604,7 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
       }));
     if (!missing.length || !this.cardStatementsService) return;
     this.physicalCardsRequest = Promise.all(missing.map(async card => {
-      const physical = await this.cardStatementsService!.readPhysicalCards(card.id!).toPromise();
+      const physical = await this.cardStatementsService!.readPhysicalCards(card.id!).pipe(timeout(18000)).toPromise();
       return { id: card.id!, physical: physical ?? [] };
     })).then(results => {
       results.forEach(item => this.physicalCardsByCard.set(item.id, item.physical));
@@ -1027,11 +1032,18 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
     const initial = this.shiftReference(references[0], -1);
     const final = this.shiftReference(references[references.length - 1], 1);
     const results = await forkJoin([
-      this.cardPostingsService.readByReferences(initial, final, 0, false),
-      this.cardPostingsService.readByReferences(initial, final, 0, true)
+      notificationReloadStep('lancamentos-proprios', () =>
+        this.cardPostingsService.readByReferences(initial, final, 0, false).pipe(timeout(18000)).toPromise()),
+      notificationReloadStep('lancamentos-terceiros', () =>
+        this.cardPostingsService.readByReferences(initial, final, 0, true).pipe(timeout(18000)).toPromise())
     ]).toPromise();
-    if (!results) throw new Error('Consulta de lançamentos indisponível.');
-    return [...new Map(results.flat().filter(item => !!item.id).map(item => [item.id!, item])).values()];
+    const postings: CardsPostings[] = [];
+    for (const result of results ?? []) {
+      if (!Array.isArray(result)) throw new Error('Consulta de lançamentos indisponível.');
+      postings.push(...result);
+    }
+    if (!results || results.length !== 2) throw new Error('Consulta de lançamentos indisponível.');
+    return [...new Map(postings.filter(item => !!item.id).map(item => [item.id!, item])).values()];
   }
 
   private getNotificationReceivedTimestamp(
@@ -1185,7 +1197,8 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
     this.reloadingNotifications = true;
     try {
       const selectedCardId = this.cardId;
-      const active = await this.readActiveNotifications();
+      const active = await notificationReloadStep('originais', () => this.readActiveNotifications());
+      if (!active || !Array.isArray(active.notifications)) throw new NotificationReloadError('originais');
       // A fila persistida serve à tela. Somente o Android fornece os originais ativos.
       const candidates = active.notifications
         .filter(payload => !!payload.package && payload.package.toLowerCase() !== 'com.budget.app' && !!this.getPayloadReceivedDate(payload))
@@ -1193,15 +1206,19 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
         .filter((item): item is { payload: NotificationPayload; notification: CardNotification } =>
           !!item.notification && !!this.getNotificationKey(item.notification));
 
-      await this.loadNotificationPhysicalCards(candidates.map(item => item.notification));
-      const scoped = candidates.filter(({ notification }) => {
+      const relevant = selectedCardId && selectedCardId > 0
+        ? candidates.filter(item => couldBelongToCard(item.notification, selectedCardId, this.cardsList ?? []))
+        : candidates;
+      await notificationReloadStep('cartoes', () =>
+        this.loadNotificationPhysicalCards(relevant.map(item => item.notification)));
+      const scoped = relevant.filter(({ notification }) => {
         const card = this.notificationCard(notification);
         return !!card?.id && (!selectedCardId || selectedCardId <= 0 || card.id === selectedCardId);
       });
       const postings = scoped.length
         ? await this.readReconciliationPostings(scoped.map(item => item.notification))
         : [];
-      if (selectedCardId !== this.cardId) throw new Error('A seleção do cartão mudou.');
+      if (selectedCardId !== this.cardId) throw new NotificationReloadError('selecao');
       const linkedKeys = new Set([...this.reconciledPostings.values()].map(item => this.getNotificationKey(item)));
 
       const pending = new Map<string, { payload: NotificationPayload; notification: CardNotification }>();
@@ -1217,10 +1234,12 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
       }
 
       const validated = [...pending.values()];
-      await this.repostValidatedNotifications(validated.map(item => ({
-        ...item.payload,
-        receivedAt: this.getPayloadReceivedDate(item.payload)!.getTime()
-      })), !!selectedCardId && selectedCardId > 0);
+      // Uma recarga vazia não deve limpar alertas do Budget. Preserve também outros cartões.
+      if (validated.length) await notificationReloadStep('republicacao', () =>
+        this.repostValidatedNotifications(validated.map(item => ({
+          ...item.payload,
+          receivedAt: this.getPayloadReceivedDate(item.payload)!.getTime()
+        })), true));
       // Preserve pendências armazenadas mesmo quando o alerta original já saiu da bandeja.
       for (const item of validated) {
         const key = this.getNotificationKey(item.notification);
@@ -1233,7 +1252,7 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
         }
       }
       this.sortNotificationsByDate();
-      await this.saveNotificationsToStorage();
+      await notificationReloadStep('armazenamento', () => this.saveNotificationsToStorage());
       this.emitNotificationsCount();
       console.info('[Notificações] Recarga concluída', {
         originais: active.notifications.length,
@@ -1245,9 +1264,10 @@ export class CardsNotificationsComponent implements OnInit, OnChanges, OnDestroy
         unidentified && (!selectedCardId || selectedCardId <= 0)
           ? 'Há compras sem cartão identificado. Confira a configuração do aplicativo e do cartão físico.'
           : 'Nenhuma compra pendente para republicar.');
-    } catch {
-      console.warn('[Notificações] Recarga não concluída.');
-      this.messenger.errorHandler('Não foi possível validar e recarregar as notificações. Tente novamente.');
+    } catch (error) {
+      console.warn('[Notificações] Recarga não concluída.', error instanceof NotificationReloadError
+        ? { etapa: error.stage, status: error.status, timeout: error.timedOut } : { etapa: 'desconhecida' });
+      this.messenger.errorHandler(notificationReloadErrorMessage(error));
     } finally {
       this.reloadingNotifications = false;
     }

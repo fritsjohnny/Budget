@@ -120,14 +120,10 @@ dependencies {
 
 apply from: 'capacitor.build.gradle'
 
-try {
-    def servicesJSON = file('google-services.json')
-    if (servicesJSON.text) {
-        apply plugin: 'com.google.gms.google-services'
-    }
-} catch(Exception ignored) {
-    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+if (!file('google-services.json').isFile()) {
+    throw new GradleException('Configure google-services.json localmente antes de compilar o Budget Android.')
 }
+apply plugin: 'com.google.gms.google-services'
 
 android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/budgetModelAssets'))
 def copyBudgetModelCatalog = tasks.register('copyBudgetModelCatalog', Copy) {

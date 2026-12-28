@@ -142,7 +142,7 @@ describe('Conciliação de compras detectadas', () => {
     service.readByReferences.and.returnValue(of([{ ...posting, date: new Date(2027, 1, 1), description: 'Editada' }]));
     component.reconciledPostings.set(10, parsed);
     await component.reloadNotifications();
-    expect(repost).toHaveBeenCalledOnceWith({ notifications: [] });
+    expect(repost).not.toHaveBeenCalled();
     expect(component.dismissedNotificationKeys.has(key)).toBeTrue();
   });
 
